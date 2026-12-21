@@ -1,9 +1,11 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.CatalogController = exports.UpdateComplaintTypeSchema = exports.CreateComplaintTypeSchema = exports.UpdateCategorySchema = exports.CreateCategorySchema = exports.UpdateStatusSchema = exports.UpdateServiceSchema = exports.CreateServiceSchema = void 0;
+exports.CatalogController = exports.UpdateComplaintTypeSchema = exports.CreateComplaintTypeSchema = exports.UpdateProductSchema = exports.CreateProductSchema = exports.UpdateCategorySchema = exports.CreateCategorySchema = exports.UpdateStatusSchema = exports.UpdateServiceSchema = exports.CreateServiceSchema = void 0;
 const zod_1 = require("zod");
+const mongoose_1 = require("mongoose");
 const catalog_models_1 = require("./catalog.models");
 const response_1 = require("../../shared/utils/response");
+const query_1 = require("../../shared/utils/query");
 // Admin validation schemas
 exports.CreateServiceSchema = zod_1.z.object({
     title: zod_1.z.string().min(2, 'Title must be at least 2 characters').trim(),
@@ -28,6 +30,22 @@ exports.CreateCategorySchema = zod_1.z.object({
 exports.UpdateCategorySchema = zod_1.z.object({
     title: zod_1.z.string().min(2, 'Title must be at least 2 characters').trim().optional(),
     iconKey: zod_1.z.string().optional(),
+    sortOrder: zod_1.z.number().optional(),
+});
+exports.CreateProductSchema = zod_1.z.object({
+    title: zod_1.z.string().min(2, 'Title must be at least 2 characters').trim(),
+    description: zod_1.z.string().max(2000).optional(),
+    priceMinorUnits: zod_1.z.number().int().nonnegative('Price must be non-negative'),
+    currency: zod_1.z.string().max(10).optional(),
+    imageKey: zod_1.z.string().optional(),
+    sortOrder: zod_1.z.number().optional(),
+});
+exports.UpdateProductSchema = zod_1.z.object({
+    title: zod_1.z.string().min(2, 'Title must be at least 2 characters').trim().optional(),
+    description: zod_1.z.string().max(2000).optional(),
+    priceMinorUnits: zod_1.z.number().int().nonnegative('Price must be non-negative').optional(),
+    currency: zod_1.z.string().max(10).optional(),
+    imageKey: zod_1.z.string().optional(),
     sortOrder: zod_1.z.number().optional(),
 });
 exports.CreateComplaintTypeSchema = zod_1.z.object({
@@ -91,7 +109,11 @@ class CatalogController {
     }
     static async getCategoriesByService(req, res) {
         try {
-            const { serviceId } = req.params;
+            const serviceId = req.params.serviceId;
+            if (!mongoose_1.Types.ObjectId.isValid(serviceId)) {
+                (0, response_1.sendError)(res, 'INVALID_ID', 'Invalid service ID format', 400);
+                return;
+            }
             const categories = await catalog_models_1.CategoryModel.find({ serviceId, isActive: true })
                 .sort({ sortOrder: 1, title: 1 })
                 .lean();
@@ -111,7 +133,11 @@ class CatalogController {
     }
     static async getComplaintTypesByService(req, res) {
         try {
-            const { serviceId } = req.params;
+            const serviceId = req.params.serviceId;
+            if (!mongoose_1.Types.ObjectId.isValid(serviceId)) {
+                (0, response_1.sendError)(res, 'INVALID_ID', 'Invalid service ID format', 400);
+                return;
+            }
             const complaintTypes = await catalog_models_1.ComplaintTypeModel.find({ serviceId, isActive: true })
                 .sort({ sortOrder: 1, title: 1 })
                 .lean();
@@ -131,7 +157,11 @@ class CatalogController {
     }
     static async getProductsByCategory(req, res) {
         try {
-            const { categoryId } = req.params;
+            const categoryId = req.params.categoryId;
+            if (!mongoose_1.Types.ObjectId.isValid(categoryId)) {
+                (0, response_1.sendError)(res, 'INVALID_ID', 'Invalid category ID format', 400);
+                return;
+            }
             const products = await catalog_models_1.ProductModel.find({ categoryId, isActive: true })
                 .sort({ sortOrder: 1, priceMinorUnits: 1 })
                 .lean();
@@ -152,6 +182,35 @@ class CatalogController {
             (0, response_1.sendError)(res, 'FETCH_FAILED', err.message, 500);
         }
     }
+    static async getProductById(req, res) {
+        try {
+            const id = req.params.id;
+            if (!mongoose_1.Types.ObjectId.isValid(id)) {
+                (0, response_1.sendError)(res, 'INVALID_ID', 'Invalid product ID format', 400);
+                return;
+            }
+            const product = await catalog_models_1.ProductModel.findOne({ _id: id, isActive: true }).lean();
+            if (!product) {
+                (0, response_1.sendError)(res, 'PRODUCT_NOT_FOUND', 'Product not found or unavailable', 404);
+                return;
+            }
+            (0, response_1.sendSuccess)(res, {
+                id: product._id,
+                serviceId: product.serviceId,
+                categoryId: product.categoryId,
+                title: product.title,
+                description: product.description,
+                priceMinorUnits: product.priceMinorUnits,
+                formattedPrice: `Rs. ${(product.priceMinorUnits / 100).toLocaleString('en-IN')}`,
+                currency: product.currency,
+                imageKey: product.imageKey,
+                isActive: product.isActive,
+            });
+        }
+        catch (err) {
+            (0, response_1.sendError)(res, 'FETCH_FAILED', err.message, 500);
+        }
+    }
     static async search(req, res) {
         try {
             const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
@@ -159,22 +218,30 @@ class CatalogController {
                 (0, response_1.sendSuccess)(res, { services: [], categories: [], products: [] });
                 return;
             }
-            const regex = new RegExp(q, 'i');
+            const regex = new RegExp((0, query_1.escapeRegex)(q), 'i');
             const [services, categories, products] = await Promise.all([
-                catalog_models_1.ServiceModel.find({ title: regex, isActive: true }).limit(5).lean(),
-                catalog_models_1.CategoryModel.find({ title: regex, isActive: true }).limit(5).lean(),
-                catalog_models_1.ProductModel.find({ title: regex, isActive: true }).limit(10).lean(),
+                catalog_models_1.ServiceModel.find({ title: regex, isActive: true }).limit(10).lean(),
+                catalog_models_1.CategoryModel.find({ title: regex, isActive: true }).limit(10).lean(),
+                catalog_models_1.ProductModel.find({ title: regex, isActive: true }).limit(15).lean(),
             ]);
             (0, response_1.sendSuccess)(res, {
                 services: services.map((s) => ({ id: s._id, title: s.title, iconKey: s.iconKey })),
-                categories: categories.map((c) => ({ id: c._id, title: c.title, serviceId: c.serviceId })),
+                categories: categories.map((c) => ({
+                    id: c._id,
+                    title: c.title,
+                    serviceId: c.serviceId,
+                    iconKey: c.iconKey,
+                })),
                 products: products.map((p) => ({
                     id: p._id,
                     title: p.title,
+                    description: p.description,
                     serviceId: p.serviceId,
                     categoryId: p.categoryId,
                     priceMinorUnits: p.priceMinorUnits,
                     formattedPrice: `Rs. ${(p.priceMinorUnits / 100).toLocaleString('en-IN')}`,
+                    currency: p.currency,
+                    imageKey: p.imageKey,
                 })),
             });
         }
@@ -488,7 +555,7 @@ class CatalogController {
     }
     static async adminUpdateComplaintTypeStatus(req, res) {
         try {
-            const { id } = req.params;
+            const id = req.params.id;
             const { isActive } = req.body;
             const complaintType = await catalog_models_1.ComplaintTypeModel.findById(id);
             if (!complaintType) {
@@ -498,6 +565,117 @@ class CatalogController {
             complaintType.isActive = isActive;
             await complaintType.save();
             (0, response_1.sendSuccess)(res, complaintType, `Complaint type ${isActive ? 'activated' : 'deactivated'} successfully`);
+        }
+        catch (err) {
+            (0, response_1.sendError)(res, 'UPDATE_FAILED', err.message, 500);
+        }
+    }
+    // ---------------------------------------------------------
+    // Admin Products Management
+    // ---------------------------------------------------------
+    static async adminGetProducts(req, res) {
+        try {
+            const categoryId = req.params.categoryId;
+            if (!mongoose_1.Types.ObjectId.isValid(categoryId)) {
+                (0, response_1.sendError)(res, 'INVALID_ID', 'Invalid category ID format', 400);
+                return;
+            }
+            const products = await catalog_models_1.ProductModel.find({ categoryId }).sort({ sortOrder: 1, title: 1 }).lean();
+            (0, response_1.sendSuccess)(res, products.map((p) => ({
+                id: p._id,
+                serviceId: p.serviceId,
+                categoryId: p.categoryId,
+                title: p.title,
+                description: p.description,
+                priceMinorUnits: p.priceMinorUnits,
+                formattedPrice: `Rs. ${(p.priceMinorUnits / 100).toLocaleString('en-IN')}`,
+                currency: p.currency,
+                imageKey: p.imageKey,
+                sortOrder: p.sortOrder,
+                isActive: p.isActive,
+            })));
+        }
+        catch (err) {
+            (0, response_1.sendError)(res, 'FETCH_FAILED', err.message, 500);
+        }
+    }
+    static async adminCreateProduct(req, res) {
+        try {
+            const categoryId = req.params.categoryId;
+            if (!mongoose_1.Types.ObjectId.isValid(categoryId)) {
+                (0, response_1.sendError)(res, 'INVALID_ID', 'Invalid category ID format', 400);
+                return;
+            }
+            const category = await catalog_models_1.CategoryModel.findById(categoryId);
+            if (!category) {
+                (0, response_1.sendError)(res, 'CATEGORY_NOT_FOUND', 'Parent category not found', 404);
+                return;
+            }
+            const { title, description, priceMinorUnits, currency, imageKey, sortOrder } = req.body;
+            const product = await catalog_models_1.ProductModel.create({
+                serviceId: category.serviceId,
+                categoryId: category._id,
+                title: title.trim(),
+                description: description?.trim() || '',
+                priceMinorUnits,
+                currency: currency || 'INR',
+                imageKey: imageKey || 'camera',
+                sortOrder: sortOrder ?? 0,
+                isActive: true,
+            });
+            (0, response_1.sendSuccess)(res, product, 'Product created successfully', 201);
+        }
+        catch (err) {
+            (0, response_1.sendError)(res, 'CREATE_PRODUCT_FAILED', err.message, 500);
+        }
+    }
+    static async adminUpdateProduct(req, res) {
+        try {
+            const id = req.params.id;
+            if (!mongoose_1.Types.ObjectId.isValid(id)) {
+                (0, response_1.sendError)(res, 'INVALID_ID', 'Invalid product ID format', 400);
+                return;
+            }
+            const product = await catalog_models_1.ProductModel.findById(id);
+            if (!product) {
+                (0, response_1.sendError)(res, 'PRODUCT_NOT_FOUND', 'Product not found', 404);
+                return;
+            }
+            const { title, description, priceMinorUnits, currency, imageKey, sortOrder } = req.body;
+            if (title !== undefined)
+                product.title = title.trim();
+            if (description !== undefined)
+                product.description = description.trim();
+            if (priceMinorUnits !== undefined)
+                product.priceMinorUnits = priceMinorUnits;
+            if (currency !== undefined)
+                product.currency = currency;
+            if (imageKey !== undefined)
+                product.imageKey = imageKey;
+            if (sortOrder !== undefined)
+                product.sortOrder = sortOrder;
+            await product.save();
+            (0, response_1.sendSuccess)(res, product, 'Product updated successfully');
+        }
+        catch (err) {
+            (0, response_1.sendError)(res, 'UPDATE_FAILED', err.message, 500);
+        }
+    }
+    static async adminUpdateProductStatus(req, res) {
+        try {
+            const id = req.params.id;
+            if (!mongoose_1.Types.ObjectId.isValid(id)) {
+                (0, response_1.sendError)(res, 'INVALID_ID', 'Invalid product ID format', 400);
+                return;
+            }
+            const product = await catalog_models_1.ProductModel.findById(id);
+            if (!product) {
+                (0, response_1.sendError)(res, 'PRODUCT_NOT_FOUND', 'Product not found', 404);
+                return;
+            }
+            product.isActive = req.body.isActive;
+            await product.save();
+            (0, response_1.sendSuccess)(res, product, `Product ${product.isActive ? 'activated' : 'deactivated'} successfully`);
         }
         catch (err) {
             (0, response_1.sendError)(res, 'UPDATE_FAILED', err.message, 500);

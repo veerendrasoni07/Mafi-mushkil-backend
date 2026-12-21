@@ -33,8 +33,10 @@ router.post('/change-password', auth_middleware_1.authenticate, (0, validate_mid
 router.post('/forgot-password', authLimiter, (0, validate_middleware_1.validateBody)(auth_controller_1.ForgotPasswordSchema), auth_controller_1.AuthController.forgotPassword);
 router.post('/reset-password', authLimiter, (0, validate_middleware_1.validateBody)(auth_controller_1.ResetPasswordSchema), auth_controller_1.AuthController.resetPassword);
 // User Session
+router.post('/refresh', authLimiter, (0, validate_middleware_1.validateBody)(auth_controller_1.RefreshTokenSchema), auth_controller_1.AuthController.refresh);
 router.get('/me', auth_middleware_1.authenticate, auth_controller_1.AuthController.getMe);
+router.patch('/me', auth_middleware_1.authenticate, (0, validate_middleware_1.validateBody)(auth_controller_1.UpdateProfileSchema), auth_controller_1.AuthController.updateMe);
 router.post('/logout', auth_middleware_1.authenticate, auth_controller_1.AuthController.logout);
-// Development / Demo Login
-router.post('/demo-login', (0, validate_middleware_1.validateBody)(auth_controller_1.DemoLoginSchema), auth_controller_1.AuthController.demoLogin);
+// Development / Demo Login (Disabled in production unless ALLOW_DEMO_LOGIN=true)
+router.post('/demo-login', authLimiter, (0, validate_middleware_1.validateBody)(auth_controller_1.DemoLoginSchema), auth_controller_1.AuthController.demoLogin);
 exports.default = router;

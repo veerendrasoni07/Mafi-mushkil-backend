@@ -7,7 +7,9 @@ import { ServiceModel, CategoryModel, ComplaintTypeModel } from '../catalog/cata
 import { UserModel } from '../users/user.model';
 import { NotificationModel, NotificationType } from '../notifications/notification.model';
 import { UserRole } from '../../shared/constants/roles';
+import { ComplaintStatus } from '../../shared/constants/status';
 import { sendSuccess, sendError } from '../../shared/utils/response';
+import { buildPaginationMeta, parsePagination } from '../../shared/utils/query';
 
 export const CreateComplaintSchema = z.object({
   requestId: z.string().optional(),
@@ -17,6 +19,15 @@ export const CreateComplaintSchema = z.object({
   issueCategory: z.string().optional(),
   description: z.string().min(3, 'Complaint description must be at least 3 characters').max(2000),
 });
+
+export const UpdateComplaintSchema = z
+  .object({
+    status: z.nativeEnum(ComplaintStatus).optional(),
+    ownerResponse: z.string().min(1).max(2000).optional(),
+  })
+  .refine((data) => data.status !== undefined || data.ownerResponse !== undefined, {
+    message: 'At least status or ownerResponse must be provided',
+  });
 
 export class ComplaintController {
   static async create(req: Request, res: Response): Promise<void> {
@@ -99,20 +110,26 @@ export class ComplaintController {
 
       // 3. Resolve request if requestId provided
       if (requestId) {
+        if (!Types.ObjectId.isValid(requestId)) {
+          sendError(res, 'INVALID_REQUEST_ID', 'Invalid request ID format', 400);
+          return;
+        }
         const request = await ServiceRequestModel.findById(requestId);
-        if (request) {
-          if (request.customerId.toString() !== req.user.id) {
-            sendError(res, 'FORBIDDEN', 'You can only raise complaints for your own orders', 403);
-            return;
-          }
-          requestObjId = request._id as Types.ObjectId;
-          requestNumber = request.requestNumber;
-          if (!serviceSnapshot || serviceSnapshot === 'General Issue') {
-            serviceSnapshot = request.snapshotTitle;
-          }
-          if (!serviceObjId) {
-            serviceObjId = request.serviceId as Types.ObjectId;
-          }
+        if (!request) {
+          sendError(res, 'REQUEST_NOT_FOUND', 'The specified order was not found', 404);
+          return;
+        }
+        if (request.customerId.toString() !== req.user.id) {
+          sendError(res, 'FORBIDDEN', 'You can only raise complaints for your own orders', 403);
+          return;
+        }
+        requestObjId = request._id as Types.ObjectId;
+        requestNumber = request.requestNumber;
+        if (!serviceSnapshot || serviceSnapshot === 'General Issue') {
+          serviceSnapshot = request.snapshotTitle;
+        }
+        if (!serviceObjId) {
+          serviceObjId = request.serviceId as Types.ObjectId;
         }
       }
 
@@ -160,25 +177,87 @@ export class ComplaintController {
         return;
       }
 
-      const complaints = await ComplaintModel.find({ customerId: new Types.ObjectId(req.user.id) })
-        .sort({ createdAt: -1 })
-        .lean();
+      const { page, limit, skip } = parsePagination(req.query, 20, 100);
+      const filter = { customerId: new Types.ObjectId(req.user.id) };
 
-      sendSuccess(res, complaints);
+      const [complaints, total] = await Promise.all([
+        ComplaintModel.find(filter)
+          .sort({ createdAt: -1 })
+          .skip(skip)
+          .limit(limit)
+          .lean(),
+        ComplaintModel.countDocuments(filter),
+      ]);
+
+      sendSuccess(res, complaints, undefined, 200, buildPaginationMeta(total, page, limit));
     } catch (err: any) {
       sendError(res, 'FETCH_FAILED', err.message, 500);
     }
   }
 
-  static async getAllComplaints(_req: Request, res: Response): Promise<void> {
+  static async getAllComplaints(req: Request, res: Response): Promise<void> {
     try {
-      const complaints = await ComplaintModel.find()
-        .sort({ createdAt: -1 })
-        .lean();
+      const { page, limit, skip } = parsePagination(req.query, 20, 100);
+      const rawStatus = typeof req.query.status === 'string' ? req.query.status.toUpperCase() : undefined;
+      const filter: Record<string, any> = {};
+      if (rawStatus && Object.values(ComplaintStatus).includes(rawStatus as ComplaintStatus)) {
+        filter.status = rawStatus;
+      }
 
-      sendSuccess(res, complaints);
+      const [complaints, total] = await Promise.all([
+        ComplaintModel.find(filter)
+          .sort({ createdAt: -1 })
+          .skip(skip)
+          .limit(limit)
+          .lean(),
+        ComplaintModel.countDocuments(filter),
+      ]);
+
+      sendSuccess(res, complaints, undefined, 200, buildPaginationMeta(total, page, limit));
     } catch (err: any) {
       sendError(res, 'FETCH_FAILED', err.message, 500);
+    }
+  }
+
+  static async updateComplaint(req: Request, res: Response): Promise<void> {
+    try {
+      const id = req.params.id as string;
+      if (!Types.ObjectId.isValid(id)) {
+        sendError(res, 'INVALID_ID', 'Invalid complaint ID format', 400);
+        return;
+      }
+
+      const complaint = await ComplaintModel.findById(id);
+      if (!complaint) {
+        sendError(res, 'NOT_FOUND', 'Complaint not found', 404);
+        return;
+      }
+
+      const { status, ownerResponse } = req.body;
+      if (status !== undefined) complaint.status = status;
+      if (ownerResponse !== undefined) complaint.ownerResponse = ownerResponse.trim();
+
+      await complaint.save();
+
+      // Notify customer of complaint review/resolution
+      try {
+        await NotificationModel.create({
+          recipientUserId: complaint.customerId,
+          title: `Complaint Update (${complaint.requestNumberSnapshot})`,
+          body: ownerResponse
+            ? ownerResponse.trim()
+            : `Your complaint status has been updated to ${complaint.status}.`,
+          type: NotificationType.COMPLAINT,
+          entityId: complaint._id,
+          entityType: 'Complaint',
+        });
+      } catch (err) {
+        console.warn('[ComplaintController] Failed to notify customer on complaint update:', err);
+      }
+
+      sendSuccess(res, complaint, 'Complaint updated successfully');
+    } catch (err: any) {
+      sendError(res, 'UPDATE_FAILED', err.message, 500);
     }
   }
 }

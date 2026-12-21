@@ -2,6 +2,7 @@ import { Router } from 'express';
 import {
   ComplaintController,
   CreateComplaintSchema,
+  UpdateComplaintSchema,
 } from './complaint.controller';
 import { authenticate } from '../../middleware/auth.middleware';
 import { authorizeRoles } from '../../middleware/rbac.middleware';
@@ -33,6 +34,15 @@ router.get(
   authenticate,
   authorizeRoles(UserRole.ADMIN, UserRole.OWNER),
   ComplaintController.getAllComplaints
+);
+
+// Admin / Owner reviews or responds to a complaint
+router.patch(
+  '/:id',
+  authenticate,
+  authorizeRoles(UserRole.ADMIN, UserRole.OWNER),
+  validateBody(UpdateComplaintSchema),
+  ComplaintController.updateComplaint
 );
 
 export default router;

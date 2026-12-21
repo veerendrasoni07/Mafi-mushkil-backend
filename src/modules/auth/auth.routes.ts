@@ -7,6 +7,8 @@ import {
   ChangePasswordSchema,
   ForgotPasswordSchema,
   ResetPasswordSchema,
+  RefreshTokenSchema,
+  UpdateProfileSchema,
   DemoLoginSchema,
 } from './auth.controller';
 import { validateBody } from '../../middleware/validate.middleware';
@@ -43,10 +45,12 @@ router.post('/forgot-password', authLimiter, validateBody(ForgotPasswordSchema),
 router.post('/reset-password', authLimiter, validateBody(ResetPasswordSchema), AuthController.resetPassword);
 
 // User Session
+router.post('/refresh', authLimiter, validateBody(RefreshTokenSchema), AuthController.refresh);
 router.get('/me', authenticate, AuthController.getMe);
+router.patch('/me', authenticate, validateBody(UpdateProfileSchema), AuthController.updateMe);
 router.post('/logout', authenticate, AuthController.logout);
 
-// Development / Demo Login
-router.post('/demo-login', validateBody(DemoLoginSchema), AuthController.demoLogin);
+// Development / Demo Login (Disabled in production unless ALLOW_DEMO_LOGIN=true)
+router.post('/demo-login', authLimiter, validateBody(DemoLoginSchema), AuthController.demoLogin);
 
 export default router;

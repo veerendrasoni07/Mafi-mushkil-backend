@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { Types } from 'mongoose';
 import { ServiceModel, CategoryModel, ProductModel, ComplaintTypeModel } from './catalog.models';
 import { sendSuccess, sendError } from '../../shared/utils/response';
+import { escapeRegex } from '../../shared/utils/query';
 
 // Admin validation schemas
 export const CreateServiceSchema = z.object({
@@ -32,6 +33,24 @@ export const CreateCategorySchema = z.object({
 export const UpdateCategorySchema = z.object({
   title: z.string().min(2, 'Title must be at least 2 characters').trim().optional(),
   iconKey: z.string().optional(),
+  sortOrder: z.number().optional(),
+});
+
+export const CreateProductSchema = z.object({
+  title: z.string().min(2, 'Title must be at least 2 characters').trim(),
+  description: z.string().max(2000).optional(),
+  priceMinorUnits: z.number().int().nonnegative('Price must be non-negative'),
+  currency: z.string().max(10).optional(),
+  imageKey: z.string().optional(),
+  sortOrder: z.number().optional(),
+});
+
+export const UpdateProductSchema = z.object({
+  title: z.string().min(2, 'Title must be at least 2 characters').trim().optional(),
+  description: z.string().max(2000).optional(),
+  priceMinorUnits: z.number().int().nonnegative('Price must be non-negative').optional(),
+  currency: z.string().max(10).optional(),
+  imageKey: z.string().optional(),
   sortOrder: z.number().optional(),
 });
 
@@ -102,7 +121,11 @@ export class CatalogController {
 
   static async getCategoriesByService(req: Request, res: Response): Promise<void> {
     try {
-      const { serviceId } = req.params;
+      const serviceId = req.params.serviceId as string;
+      if (!Types.ObjectId.isValid(serviceId)) {
+        sendError(res, 'INVALID_ID', 'Invalid service ID format', 400);
+        return;
+      }
       const categories = await CategoryModel.find({ serviceId, isActive: true })
         .sort({ sortOrder: 1, title: 1 })
         .lean();
@@ -124,7 +147,11 @@ export class CatalogController {
 
   static async getComplaintTypesByService(req: Request, res: Response): Promise<void> {
     try {
-      const { serviceId } = req.params;
+      const serviceId = req.params.serviceId as string;
+      if (!Types.ObjectId.isValid(serviceId)) {
+        sendError(res, 'INVALID_ID', 'Invalid service ID format', 400);
+        return;
+      }
       const complaintTypes = await ComplaintTypeModel.find({ serviceId, isActive: true })
         .sort({ sortOrder: 1, title: 1 })
         .lean();
@@ -146,7 +173,11 @@ export class CatalogController {
 
   static async getProductsByCategory(req: Request, res: Response): Promise<void> {
     try {
-      const { categoryId } = req.params;
+      const categoryId = req.params.categoryId as string;
+      if (!Types.ObjectId.isValid(categoryId)) {
+        sendError(res, 'INVALID_ID', 'Invalid category ID format', 400);
+        return;
+      }
       const products = await ProductModel.find({ categoryId, isActive: true })
         .sort({ sortOrder: 1, priceMinorUnits: 1 })
         .lean();
@@ -169,6 +200,35 @@ export class CatalogController {
     }
   }
 
+  static async getProductById(req: Request, res: Response): Promise<void> {
+    try {
+      const id = req.params.id as string;
+      if (!Types.ObjectId.isValid(id)) {
+        sendError(res, 'INVALID_ID', 'Invalid product ID format', 400);
+        return;
+      }
+      const product = await ProductModel.findOne({ _id: id, isActive: true }).lean();
+      if (!product) {
+        sendError(res, 'PRODUCT_NOT_FOUND', 'Product not found or unavailable', 404);
+        return;
+      }
+      sendSuccess(res, {
+        id: product._id,
+        serviceId: product.serviceId,
+        categoryId: product.categoryId,
+        title: product.title,
+        description: product.description,
+        priceMinorUnits: product.priceMinorUnits,
+        formattedPrice: `Rs. ${(product.priceMinorUnits / 100).toLocaleString('en-IN')}`,
+        currency: product.currency,
+        imageKey: product.imageKey,
+        isActive: product.isActive,
+      });
+    } catch (err: any) {
+      sendError(res, 'FETCH_FAILED', err.message, 500);
+    }
+  }
+
   static async search(req: Request, res: Response): Promise<void> {
     try {
       const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
@@ -177,24 +237,32 @@ export class CatalogController {
         return;
       }
 
-      const regex = new RegExp(q, 'i');
+      const regex = new RegExp(escapeRegex(q), 'i');
 
       const [services, categories, products] = await Promise.all([
-        ServiceModel.find({ title: regex, isActive: true }).limit(5).lean(),
-        CategoryModel.find({ title: regex, isActive: true }).limit(5).lean(),
-        ProductModel.find({ title: regex, isActive: true }).limit(10).lean(),
+        ServiceModel.find({ title: regex, isActive: true }).limit(10).lean(),
+        CategoryModel.find({ title: regex, isActive: true }).limit(10).lean(),
+        ProductModel.find({ title: regex, isActive: true }).limit(15).lean(),
       ]);
 
       sendSuccess(res, {
         services: services.map((s) => ({ id: s._id, title: s.title, iconKey: s.iconKey })),
-        categories: categories.map((c) => ({ id: c._id, title: c.title, serviceId: c.serviceId })),
+        categories: categories.map((c) => ({
+          id: c._id,
+          title: c.title,
+          serviceId: c.serviceId,
+          iconKey: c.iconKey,
+        })),
         products: products.map((p) => ({
           id: p._id,
           title: p.title,
+          description: p.description,
           serviceId: p.serviceId,
           categoryId: p.categoryId,
           priceMinorUnits: p.priceMinorUnits,
           formattedPrice: `Rs. ${(p.priceMinorUnits / 100).toLocaleString('en-IN')}`,
+          currency: p.currency,
+          imageKey: p.imageKey,
         })),
       });
     } catch (err: any) {
@@ -551,7 +619,7 @@ export class CatalogController {
 
   static async adminUpdateComplaintTypeStatus(req: Request, res: Response): Promise<void> {
     try {
-      const { id } = req.params;
+      const id = req.params.id as string;
       const { isActive } = req.body;
 
       const complaintType = await ComplaintTypeModel.findById(id);
@@ -564,6 +632,118 @@ export class CatalogController {
       await complaintType.save();
 
       sendSuccess(res, complaintType, `Complaint type ${isActive ? 'activated' : 'deactivated'} successfully`);
+    } catch (err: any) {
+      sendError(res, 'UPDATE_FAILED', err.message, 500);
+    }
+  }
+
+  // ---------------------------------------------------------
+  // Admin Products Management
+  // ---------------------------------------------------------
+  static async adminGetProducts(req: Request, res: Response): Promise<void> {
+    try {
+      const categoryId = req.params.categoryId as string;
+      if (!Types.ObjectId.isValid(categoryId)) {
+        sendError(res, 'INVALID_ID', 'Invalid category ID format', 400);
+        return;
+      }
+      const products = await ProductModel.find({ categoryId }).sort({ sortOrder: 1, title: 1 }).lean();
+      sendSuccess(
+        res,
+        products.map((p) => ({
+          id: p._id,
+          serviceId: p.serviceId,
+          categoryId: p.categoryId,
+          title: p.title,
+          description: p.description,
+          priceMinorUnits: p.priceMinorUnits,
+          formattedPrice: `Rs. ${(p.priceMinorUnits / 100).toLocaleString('en-IN')}`,
+          currency: p.currency,
+          imageKey: p.imageKey,
+          sortOrder: p.sortOrder,
+          isActive: p.isActive,
+        }))
+      );
+    } catch (err: any) {
+      sendError(res, 'FETCH_FAILED', err.message, 500);
+    }
+  }
+
+  static async adminCreateProduct(req: Request, res: Response): Promise<void> {
+    try {
+      const categoryId = req.params.categoryId as string;
+      if (!Types.ObjectId.isValid(categoryId)) {
+        sendError(res, 'INVALID_ID', 'Invalid category ID format', 400);
+        return;
+      }
+      const category = await CategoryModel.findById(categoryId);
+      if (!category) {
+        sendError(res, 'CATEGORY_NOT_FOUND', 'Parent category not found', 404);
+        return;
+      }
+
+      const { title, description, priceMinorUnits, currency, imageKey, sortOrder } = req.body;
+      const product = await ProductModel.create({
+        serviceId: category.serviceId,
+        categoryId: category._id,
+        title: title.trim(),
+        description: description?.trim() || '',
+        priceMinorUnits,
+        currency: currency || 'INR',
+        imageKey: imageKey || 'camera',
+        sortOrder: sortOrder ?? 0,
+        isActive: true,
+      });
+
+      sendSuccess(res, product, 'Product created successfully', 201);
+    } catch (err: any) {
+      sendError(res, 'CREATE_PRODUCT_FAILED', err.message, 500);
+    }
+  }
+
+  static async adminUpdateProduct(req: Request, res: Response): Promise<void> {
+    try {
+      const id = req.params.id as string;
+      if (!Types.ObjectId.isValid(id)) {
+        sendError(res, 'INVALID_ID', 'Invalid product ID format', 400);
+        return;
+      }
+      const product = await ProductModel.findById(id);
+      if (!product) {
+        sendError(res, 'PRODUCT_NOT_FOUND', 'Product not found', 404);
+        return;
+      }
+
+      const { title, description, priceMinorUnits, currency, imageKey, sortOrder } = req.body;
+      if (title !== undefined) product.title = title.trim();
+      if (description !== undefined) product.description = description.trim();
+      if (priceMinorUnits !== undefined) product.priceMinorUnits = priceMinorUnits;
+      if (currency !== undefined) product.currency = currency;
+      if (imageKey !== undefined) product.imageKey = imageKey;
+      if (sortOrder !== undefined) product.sortOrder = sortOrder;
+
+      await product.save();
+      sendSuccess(res, product, 'Product updated successfully');
+    } catch (err: any) {
+      sendError(res, 'UPDATE_FAILED', err.message, 500);
+    }
+  }
+
+  static async adminUpdateProductStatus(req: Request, res: Response): Promise<void> {
+    try {
+      const id = req.params.id as string;
+      if (!Types.ObjectId.isValid(id)) {
+        sendError(res, 'INVALID_ID', 'Invalid product ID format', 400);
+        return;
+      }
+      const product = await ProductModel.findById(id);
+      if (!product) {
+        sendError(res, 'PRODUCT_NOT_FOUND', 'Product not found', 404);
+        return;
+      }
+      product.isActive = req.body.isActive;
+      await product.save();
+      sendSuccess(res, product, `Product ${product.isActive ? 'activated' : 'deactivated'} successfully`);
     } catch (err: any) {
       sendError(res, 'UPDATE_FAILED', err.message, 500);
     }

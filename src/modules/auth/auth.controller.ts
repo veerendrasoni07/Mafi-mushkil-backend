@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { z } from 'zod';
 import { AuthService } from './auth.service';
+import { config } from '../../config/env';
 import { UserRole } from '../../shared/constants/roles';
 import { sendSuccess, sendError } from '../../shared/utils/response';
 
@@ -31,6 +32,19 @@ export const ResetPasswordSchema = z.object({
   token: z.string().min(4, 'Reset token is required'),
   newPassword: z.string().min(6, 'New password must be at least 6 characters').max(100),
 });
+
+export const RefreshTokenSchema = z.object({
+  refreshToken: z.string().min(1, 'Refresh token is required'),
+});
+
+export const UpdateProfileSchema = z
+  .object({
+    name: z.string().min(2, 'Name must be at least 2 characters').max(100).optional(),
+    phone: z.string().min(8, 'Phone number must be at least 8 digits').max(20).optional(),
+  })
+  .refine((data) => data.name !== undefined || data.phone !== undefined, {
+    message: 'At least one profile field must be provided',
+  });
 
 export const DemoLoginSchema = z.object({
   name: z.string().min(1, 'Name is required').max(100),
@@ -151,6 +165,28 @@ export class AuthController {
   }
 
   /**
+   * Refresh Access Token
+   */
+  static async refresh(req: Request, res: Response): Promise<void> {
+    try {
+      const { refreshToken } = req.body;
+      const result = await AuthService.refreshSession(refreshToken);
+      sendSuccess(res, result, 'Token refreshed successfully');
+    } catch (err: any) {
+      if (err.message === 'ACCOUNT_DEACTIVATED') {
+        sendError(
+          res,
+          'ACCOUNT_DEACTIVATED',
+          'Your account has been deactivated. Please contact an administrator.',
+          403
+        );
+        return;
+      }
+      sendError(res, 'INVALID_REFRESH_TOKEN', 'Refresh token is invalid or has expired.', 401);
+    }
+  }
+
+  /**
    * Get Current Authenticated Profile
    */
   static async getMe(req: Request, res: Response): Promise<void> {
@@ -171,6 +207,26 @@ export class AuthController {
   }
 
   /**
+   * Update Current Authenticated Profile (name / phone only)
+   */
+  static async updateMe(req: Request, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        sendError(res, 'UNAUTHORIZED', 'Not authenticated', 401);
+        return;
+      }
+      const user = await AuthService.updateProfile(req.user.id, req.body);
+      sendSuccess(res, { user }, 'Profile updated successfully');
+    } catch (err: any) {
+      if (err.message === 'USER_NOT_FOUND') {
+        sendError(res, 'USER_NOT_FOUND', 'User record not found', 404);
+        return;
+      }
+      sendError(res, 'UPDATE_FAILED', err.message || 'Failed to update profile', 400);
+    }
+  }
+
+  /**
    * Logout
    */
   static async logout(_req: Request, res: Response): Promise<void> {
@@ -181,6 +237,10 @@ export class AuthController {
    * Demo Login for development, testing, and offline presentation
    */
   static async demoLogin(req: Request, res: Response): Promise<void> {
+    if (config.nodeEnv === 'production' && !config.allowDemoLogin) {
+      sendError(res, 'DEMO_LOGIN_DISABLED', 'Demo login is disabled in production.', 403);
+      return;
+    }
     try {
       const { name, phone, role } = req.body;
       const result = await AuthService.demoLogin(name, phone, role);

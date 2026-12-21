@@ -165,6 +165,37 @@ class AuthService {
         const tokens = this.generateTokens(user);
         return { user, tokens };
     }
+    static async refreshSession(refreshToken) {
+        const decoded = jsonwebtoken_1.default.verify(refreshToken, env_1.config.jwt.refreshSecret);
+        const user = await user_model_1.UserModel.findById(decoded.id);
+        if (!user) {
+            throw new Error('USER_NOT_FOUND');
+        }
+        if (!user.isActive) {
+            throw new Error('ACCOUNT_DEACTIVATED');
+        }
+        const tokens = this.generateTokens(user);
+        return {
+            user: user.toSafeUser(),
+            tokens,
+            mustChangePassword: user.mustChangePassword,
+        };
+    }
+    static async updateProfile(userId, updates) {
+        const user = await user_model_1.UserModel.findById(userId);
+        if (!user) {
+            throw new Error('USER_NOT_FOUND');
+        }
+        if (updates.name !== undefined) {
+            user.name = updates.name.trim();
+            user.avatarInitial = user.name.charAt(0).toUpperCase();
+        }
+        if (updates.phone !== undefined) {
+            user.phone = updates.phone.trim();
+        }
+        await user.save();
+        return user.toSafeUser();
+    }
     static async getCurrentUser(userId) {
         const user = await user_model_1.UserModel.findById(userId);
         return user ? user.toSafeUser() : null;

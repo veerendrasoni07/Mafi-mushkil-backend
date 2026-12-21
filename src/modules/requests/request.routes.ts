@@ -53,6 +53,15 @@ router.post(
   RequestController.assignEngineer
 );
 
+// Single Request Detail (Customer own, Assigned Engineer, or Admin/Owner)
+router.get(
+  '/:id',
+  authenticate,
+  authorizeRoles(UserRole.CUSTOMER, UserRole.ENGINEER, UserRole.ADMIN, UserRole.OWNER),
+  requirePasswordChanged,
+  RequestController.getById
+);
+
 // Engineer endpoints (Blocked if mandatory password change is pending)
 router.post(
   '/:id/resolve',

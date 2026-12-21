@@ -12,6 +12,7 @@ router.get('/services', catalog_controller_1.CatalogController.getServices);
 router.get('/services/:serviceId/categories', catalog_controller_1.CatalogController.getCategoriesByService);
 router.get('/services/:serviceId/complaint-types', catalog_controller_1.CatalogController.getComplaintTypesByService);
 router.get('/categories/:categoryId/products', catalog_controller_1.CatalogController.getProductsByCategory);
+router.get('/products/:id', catalog_controller_1.CatalogController.getProductById);
 router.get('/search', catalog_controller_1.CatalogController.search);
 // --- Admin Endpoints (Admin & Owner) ---
 const adminAuth = [auth_middleware_1.authenticate, (0, rbac_middleware_1.authorizeRoles)(roles_1.UserRole.ADMIN, roles_1.UserRole.OWNER)];
@@ -25,6 +26,11 @@ router.get('/admin/services/:serviceId/categories', adminAuth, catalog_controlle
 router.post('/admin/services/:serviceId/categories', adminAuth, (0, validate_middleware_1.validateBody)(catalog_controller_1.CreateCategorySchema), catalog_controller_1.CatalogController.adminCreateCategory);
 router.put('/admin/categories/:id', adminAuth, (0, validate_middleware_1.validateBody)(catalog_controller_1.UpdateCategorySchema), catalog_controller_1.CatalogController.adminUpdateCategory);
 router.patch('/admin/categories/:id/status', adminAuth, (0, validate_middleware_1.validateBody)(catalog_controller_1.UpdateStatusSchema), catalog_controller_1.CatalogController.adminUpdateCategoryStatus);
+// Products CRUD
+router.get('/admin/categories/:categoryId/products', adminAuth, catalog_controller_1.CatalogController.adminGetProducts);
+router.post('/admin/categories/:categoryId/products', adminAuth, (0, validate_middleware_1.validateBody)(catalog_controller_1.CreateProductSchema), catalog_controller_1.CatalogController.adminCreateProduct);
+router.put('/admin/products/:id', adminAuth, (0, validate_middleware_1.validateBody)(catalog_controller_1.UpdateProductSchema), catalog_controller_1.CatalogController.adminUpdateProduct);
+router.patch('/admin/products/:id/status', adminAuth, (0, validate_middleware_1.validateBody)(catalog_controller_1.UpdateStatusSchema), catalog_controller_1.CatalogController.adminUpdateProductStatus);
 // Complaint Types CRUD
 router.get('/admin/services/:serviceId/complaint-types', adminAuth, catalog_controller_1.CatalogController.adminGetComplaintTypes);
 router.post('/admin/services/:serviceId/complaint-types', adminAuth, (0, validate_middleware_1.validateBody)(catalog_controller_1.CreateComplaintTypeSchema), catalog_controller_1.CatalogController.adminCreateComplaintType);

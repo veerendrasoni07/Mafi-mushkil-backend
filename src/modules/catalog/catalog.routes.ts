@@ -6,6 +6,8 @@ import {
   UpdateStatusSchema,
   CreateCategorySchema,
   UpdateCategorySchema,
+  CreateProductSchema,
+  UpdateProductSchema,
   CreateComplaintTypeSchema,
   UpdateComplaintTypeSchema,
 } from './catalog.controller';
@@ -21,6 +23,7 @@ router.get('/services', CatalogController.getServices);
 router.get('/services/:serviceId/categories', CatalogController.getCategoriesByService);
 router.get('/services/:serviceId/complaint-types', CatalogController.getComplaintTypesByService);
 router.get('/categories/:categoryId/products', CatalogController.getProductsByCategory);
+router.get('/products/:id', CatalogController.getProductById);
 router.get('/search', CatalogController.search);
 
 // --- Admin Endpoints (Admin & Owner) ---
@@ -37,6 +40,12 @@ router.get('/admin/services/:serviceId/categories', adminAuth, CatalogController
 router.post('/admin/services/:serviceId/categories', adminAuth, validateBody(CreateCategorySchema), CatalogController.adminCreateCategory);
 router.put('/admin/categories/:id', adminAuth, validateBody(UpdateCategorySchema), CatalogController.adminUpdateCategory);
 router.patch('/admin/categories/:id/status', adminAuth, validateBody(UpdateStatusSchema), CatalogController.adminUpdateCategoryStatus);
+
+// Products CRUD
+router.get('/admin/categories/:categoryId/products', adminAuth, CatalogController.adminGetProducts);
+router.post('/admin/categories/:categoryId/products', adminAuth, validateBody(CreateProductSchema), CatalogController.adminCreateProduct);
+router.put('/admin/products/:id', adminAuth, validateBody(UpdateProductSchema), CatalogController.adminUpdateProduct);
+router.patch('/admin/products/:id/status', adminAuth, validateBody(UpdateStatusSchema), CatalogController.adminUpdateProductStatus);
 
 // Complaint Types CRUD
 router.get('/admin/services/:serviceId/complaint-types', adminAuth, CatalogController.adminGetComplaintTypes);

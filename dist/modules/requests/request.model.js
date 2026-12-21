@@ -46,7 +46,7 @@ const ServiceRequestSchema = new mongoose_1.Schema({
     requestNumber: { type: String, required: true, unique: true, index: true },
     customerId: { type: mongoose_1.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     customerNameSnapshot: { type: String, required: true },
-    customerPhoneSnapshot: { type: String, required: true },
+    customerPhoneSnapshot: { type: String, required: false, default: '' },
     serviceId: { type: mongoose_1.Schema.Types.ObjectId, ref: 'Service', required: true },
     categoryId: { type: mongoose_1.Schema.Types.ObjectId, ref: 'Category' },
     productId: { type: mongoose_1.Schema.Types.ObjectId, ref: 'Product' },
@@ -65,10 +65,11 @@ const ServiceRequestSchema = new mongoose_1.Schema({
     assignedEngineerNameSnapshot: { type: String },
     assignedAt: { type: Date },
     resolvedAt: { type: Date },
-    idempotencyKey: { type: String, sparse: true, index: true },
+    idempotencyKey: { type: String },
     statusHistory: [StatusHistorySchema],
 }, { timestamps: true });
 ServiceRequestSchema.index({ customerId: 1, createdAt: -1 });
 ServiceRequestSchema.index({ status: 1, createdAt: -1 });
 ServiceRequestSchema.index({ assignedEngineerId: 1, status: 1, createdAt: -1 });
+ServiceRequestSchema.index({ customerId: 1, idempotencyKey: 1 }, { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } });
 exports.ServiceRequestModel = mongoose_1.default.model('ServiceRequest', ServiceRequestSchema);

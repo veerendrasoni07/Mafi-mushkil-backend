@@ -1,14 +1,6 @@
 import { Request, Response } from 'express';
+import { config } from '../../config/env';
 import { sendSuccess } from '../../shared/utils/response';
-
-export const SUPPORT_INFO = {
-  phone: '+919876543210',
-  formattedPhone: '+91 98765 43210',
-  whatsapp: '+919876543210',
-  formattedWhatsapp: '+91 98765 43210',
-  email: 'support@mafimushkil.example',
-  workingHours: 'Mon-Sat, 9am - 7pm',
-};
 
 export const FAQ_ITEMS = [
   {
@@ -26,20 +18,20 @@ export const FAQ_ITEMS = [
   {
     id: 'faq_3',
     question: 'How do I raise a complaint?',
-    answer: 'Open the hamburger menu, tap Complain, pick your order from the dropdown, describe what went wrong, and submit.',
+    answer: 'Open the hamburger menu, tap Complain, pick your order, describe what went wrong, and submit.',
     defaultExpanded: false,
   },
   {
     id: 'faq_4',
     question: 'Can I cancel a request?',
-    answer: 'You can cancel a request before an engineer is dispatched by contacting our support team via Call or WhatsApp.',
+    answer: 'Cancellation is handled by our support team before an engineer is dispatched. Contact support from the Support screen.',
     defaultExpanded: false,
   },
 ];
 
 export class SupportController {
   static getSupportInfo(_req: Request, res: Response): void {
-    sendSuccess(res, SUPPORT_INFO);
+    sendSuccess(res, config.support);
   }
 
   static getFaqs(_req: Request, res: Response): void {

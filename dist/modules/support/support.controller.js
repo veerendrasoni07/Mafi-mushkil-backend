@@ -1,15 +1,8 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.SupportController = exports.FAQ_ITEMS = exports.SUPPORT_INFO = void 0;
+exports.SupportController = exports.FAQ_ITEMS = void 0;
+const env_1 = require("../../config/env");
 const response_1 = require("../../shared/utils/response");
-exports.SUPPORT_INFO = {
-    phone: '+919876543210',
-    formattedPhone: '+91 98765 43210',
-    whatsapp: '+919876543210',
-    formattedWhatsapp: '+91 98765 43210',
-    email: 'support@mafimushkil.example',
-    workingHours: 'Mon-Sat, 9am - 7pm',
-};
 exports.FAQ_ITEMS = [
     {
         id: 'faq_1',
@@ -26,19 +19,19 @@ exports.FAQ_ITEMS = [
     {
         id: 'faq_3',
         question: 'How do I raise a complaint?',
-        answer: 'Open the hamburger menu, tap Complain, pick your order from the dropdown, describe what went wrong, and submit.',
+        answer: 'Open the hamburger menu, tap Complain, pick your order, describe what went wrong, and submit.',
         defaultExpanded: false,
     },
     {
         id: 'faq_4',
         question: 'Can I cancel a request?',
-        answer: 'You can cancel a request before an engineer is dispatched by contacting our support team via Call or WhatsApp.',
+        answer: 'Cancellation is handled by our support team before an engineer is dispatched. Contact support from the Support screen.',
         defaultExpanded: false,
     },
 ];
 class SupportController {
     static getSupportInfo(_req, res) {
-        (0, response_1.sendSuccess)(res, exports.SUPPORT_INFO);
+        (0, response_1.sendSuccess)(res, env_1.config.support);
     }
     static getFaqs(_req, res) {
         (0, response_1.sendSuccess)(res, exports.FAQ_ITEMS);

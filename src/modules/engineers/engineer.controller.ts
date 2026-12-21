@@ -9,6 +9,7 @@ import { UserRole } from '../../shared/constants/roles';
 import { RequestStatus } from '../../shared/constants/status';
 import { sendSuccess, sendError } from '../../shared/utils/response';
 import { EmailService, EmailResult } from '../../shared/services/email.service';
+import { buildPaginationMeta, escapeRegex, parsePagination } from '../../shared/utils/query';
 
 export const CreateEngineerSchema = z.object({
   name: z.string().min(2, 'Name must be at least 2 characters').max(100),
@@ -27,21 +28,28 @@ export class EngineerController {
   static async getEngineers(req: Request, res: Response): Promise<void> {
     try {
       const search = (req.query.search as string)?.trim();
+      const { page, limit, skip } = parsePagination(req.query, 50, 100);
       const query: any = {
         role: UserRole.ENGINEER,
       };
 
       if (search) {
+        const safeRegex = new RegExp(escapeRegex(search), 'i');
         query.$or = [
-          { name: { $regex: search, $options: 'i' } },
-          { email: { $regex: search, $options: 'i' } },
-          { phone: { $regex: search, $options: 'i' } },
+          { name: safeRegex },
+          { email: safeRegex },
+          { phone: safeRegex },
         ];
       }
 
-      const engineers = await UserModel.find(query)
-        .sort({ createdAt: -1 })
-        .lean();
+      const [engineers, total] = await Promise.all([
+        UserModel.find(query)
+          .sort({ createdAt: -1 })
+          .skip(skip)
+          .limit(limit)
+          .lean(),
+        UserModel.countDocuments(query),
+      ]);
 
       const engineerIds = engineers.map((e) => e._id);
 
@@ -90,7 +98,7 @@ export class EngineerController {
         };
       });
 
-      sendSuccess(res, formatted);
+      sendSuccess(res, formatted, undefined, 200, buildPaginationMeta(total, page, limit));
     } catch (err: any) {
       sendError(res, 'FETCH_FAILED', err.message, 500);
     }
@@ -277,13 +285,25 @@ export class EngineerController {
         return;
       }
 
-      const tasks = await ServiceRequestModel.find({
+      const { page, limit, skip } = parsePagination(req.query, 20, 100);
+      const status = typeof req.query.status === 'string' ? req.query.status.toUpperCase() : undefined;
+      const filter: Record<string, any> = {
         assignedEngineerId: new Types.ObjectId(req.user.id),
-      })
-        .sort({ createdAt: -1 })
-        .lean();
+      };
+      if (status && Object.values(RequestStatus).includes(status as RequestStatus)) {
+        filter.status = status;
+      }
 
-      sendSuccess(res, tasks);
+      const [tasks, total] = await Promise.all([
+        ServiceRequestModel.find(filter)
+          .sort({ createdAt: -1 })
+          .skip(skip)
+          .limit(limit)
+          .lean(),
+        ServiceRequestModel.countDocuments(filter),
+      ]);
+
+      sendSuccess(res, tasks, undefined, 200, buildPaginationMeta(total, page, limit));
     } catch (err: any) {
       sendError(res, 'FETCH_FAILED', err.message, 500);
     }

@@ -15,6 +15,8 @@ router.get('/dashboard-summary', auth_middleware_1.authenticate, (0, rbac_middle
 router.get('/', auth_middleware_1.authenticate, (0, rbac_middleware_1.authorizeRoles)(roles_1.UserRole.ADMIN, roles_1.UserRole.OWNER), request_controller_1.RequestController.getAll);
 router.get('/owner-summary', auth_middleware_1.authenticate, (0, rbac_middleware_1.authorizeRoles)(roles_1.UserRole.ADMIN, roles_1.UserRole.OWNER), request_controller_1.RequestController.getOwnerSummary);
 router.post('/:id/assign', auth_middleware_1.authenticate, (0, rbac_middleware_1.authorizeRoles)(roles_1.UserRole.ADMIN, roles_1.UserRole.OWNER), (0, validate_middleware_1.validateBody)(request_controller_1.AssignEngineerSchema), request_controller_1.RequestController.assignEngineer);
+// Single Request Detail (Customer own, Assigned Engineer, or Admin/Owner)
+router.get('/:id', auth_middleware_1.authenticate, (0, rbac_middleware_1.authorizeRoles)(roles_1.UserRole.CUSTOMER, roles_1.UserRole.ENGINEER, roles_1.UserRole.ADMIN, roles_1.UserRole.OWNER), auth_middleware_1.requirePasswordChanged, request_controller_1.RequestController.getById);
 // Engineer endpoints (Blocked if mandatory password change is pending)
 router.post('/:id/resolve', auth_middleware_1.authenticate, (0, rbac_middleware_1.authorizeRoles)(roles_1.UserRole.ENGINEER), auth_middleware_1.requirePasswordChanged, request_controller_1.RequestController.resolve);
 exports.default = router;

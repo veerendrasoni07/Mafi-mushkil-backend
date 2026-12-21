@@ -1,8 +1,9 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.AuthController = exports.VerifyOtpSchema = exports.RequestOtpSchema = exports.DemoLoginSchema = exports.ResetPasswordSchema = exports.ForgotPasswordSchema = exports.ChangePasswordSchema = exports.LoginSchema = exports.RegisterCustomerSchema = void 0;
+exports.AuthController = exports.VerifyOtpSchema = exports.RequestOtpSchema = exports.DemoLoginSchema = exports.UpdateProfileSchema = exports.RefreshTokenSchema = exports.ResetPasswordSchema = exports.ForgotPasswordSchema = exports.ChangePasswordSchema = exports.LoginSchema = exports.RegisterCustomerSchema = void 0;
 const zod_1 = require("zod");
 const auth_service_1 = require("./auth.service");
+const env_1 = require("../../config/env");
 const roles_1 = require("../../shared/constants/roles");
 const response_1 = require("../../shared/utils/response");
 exports.RegisterCustomerSchema = zod_1.z.object({
@@ -27,6 +28,17 @@ exports.ForgotPasswordSchema = zod_1.z.object({
 exports.ResetPasswordSchema = zod_1.z.object({
     token: zod_1.z.string().min(4, 'Reset token is required'),
     newPassword: zod_1.z.string().min(6, 'New password must be at least 6 characters').max(100),
+});
+exports.RefreshTokenSchema = zod_1.z.object({
+    refreshToken: zod_1.z.string().min(1, 'Refresh token is required'),
+});
+exports.UpdateProfileSchema = zod_1.z
+    .object({
+    name: zod_1.z.string().min(2, 'Name must be at least 2 characters').max(100).optional(),
+    phone: zod_1.z.string().min(8, 'Phone number must be at least 8 digits').max(20).optional(),
+})
+    .refine((data) => data.name !== undefined || data.phone !== undefined, {
+    message: 'At least one profile field must be provided',
 });
 exports.DemoLoginSchema = zod_1.z.object({
     name: zod_1.z.string().min(1, 'Name is required').max(100),
@@ -135,6 +147,23 @@ class AuthController {
         }
     }
     /**
+     * Refresh Access Token
+     */
+    static async refresh(req, res) {
+        try {
+            const { refreshToken } = req.body;
+            const result = await auth_service_1.AuthService.refreshSession(refreshToken);
+            (0, response_1.sendSuccess)(res, result, 'Token refreshed successfully');
+        }
+        catch (err) {
+            if (err.message === 'ACCOUNT_DEACTIVATED') {
+                (0, response_1.sendError)(res, 'ACCOUNT_DEACTIVATED', 'Your account has been deactivated. Please contact an administrator.', 403);
+                return;
+            }
+            (0, response_1.sendError)(res, 'INVALID_REFRESH_TOKEN', 'Refresh token is invalid or has expired.', 401);
+        }
+    }
+    /**
      * Get Current Authenticated Profile
      */
     static async getMe(req, res) {
@@ -155,6 +184,26 @@ class AuthController {
         }
     }
     /**
+     * Update Current Authenticated Profile (name / phone only)
+     */
+    static async updateMe(req, res) {
+        try {
+            if (!req.user) {
+                (0, response_1.sendError)(res, 'UNAUTHORIZED', 'Not authenticated', 401);
+                return;
+            }
+            const user = await auth_service_1.AuthService.updateProfile(req.user.id, req.body);
+            (0, response_1.sendSuccess)(res, { user }, 'Profile updated successfully');
+        }
+        catch (err) {
+            if (err.message === 'USER_NOT_FOUND') {
+                (0, response_1.sendError)(res, 'USER_NOT_FOUND', 'User record not found', 404);
+                return;
+            }
+            (0, response_1.sendError)(res, 'UPDATE_FAILED', err.message || 'Failed to update profile', 400);
+        }
+    }
+    /**
      * Logout
      */
     static async logout(_req, res) {
@@ -164,6 +213,10 @@ class AuthController {
      * Demo Login for development, testing, and offline presentation
      */
     static async demoLogin(req, res) {
+        if (env_1.config.nodeEnv === 'production' && !env_1.config.allowDemoLogin) {
+            (0, response_1.sendError)(res, 'DEMO_LOGIN_DISABLED', 'Demo login is disabled in production.', 403);
+            return;
+        }
         try {
             const { name, phone, role } = req.body;
             const result = await auth_service_1.AuthService.demoLogin(name, phone, role);

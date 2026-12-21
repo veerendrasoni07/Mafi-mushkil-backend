@@ -3,7 +3,9 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.RequestController = exports.AssignEngineerSchema = exports.CreateRequestSchema = void 0;
 const zod_1 = require("zod");
 const request_service_1 = require("./request.service");
+const status_1 = require("../../shared/constants/status");
 const response_1 = require("../../shared/utils/response");
+const query_1 = require("../../shared/utils/query");
 exports.CreateRequestSchema = zod_1.z.object({
     serviceId: zod_1.z.string().min(1, 'Service ID is required'),
     categoryId: zod_1.z.string().optional(),
@@ -36,27 +38,32 @@ class RequestController {
             (0, response_1.sendSuccess)(res, request, 'Request raised successfully', 201);
         }
         catch (err) {
-            if (err.message === 'SERVICE_NOT_FOUND') {
-                (0, response_1.sendError)(res, 'SERVICE_NOT_FOUND', 'The requested service was not found', 404);
-                return;
+            switch (err.message) {
+                case 'INVALID_SERVICE_ID':
+                case 'INVALID_CATEGORY_ID':
+                case 'INVALID_PRODUCT_ID':
+                    (0, response_1.sendError)(res, 'INVALID_ID', 'Invalid catalog identifier format', 400);
+                    return;
+                case 'SERVICE_NOT_FOUND':
+                    (0, response_1.sendError)(res, 'SERVICE_NOT_FOUND', 'The requested service is unavailable or not found', 404);
+                    return;
+                case 'COMPLAINT_TYPE_NOT_ALLOWED_AS_SUB_SERVICE':
+                    (0, response_1.sendError)(res, 'INVALID_SUB_SERVICE', 'Complaint types cannot be booked as regular sub-services. Please use the complaint registration workflow.', 400);
+                    return;
+                case 'CATEGORY_NOT_FOUND':
+                    (0, response_1.sendError)(res, 'CATEGORY_NOT_FOUND', 'The specified sub-service is unavailable or not found', 404);
+                    return;
+                case 'CATEGORY_SERVICE_MISMATCH':
+                case 'PRODUCT_SERVICE_MISMATCH':
+                case 'PRODUCT_CATEGORY_MISMATCH':
+                    (0, response_1.sendError)(res, 'SERVICE_MISMATCH', 'Selected option does not belong to the chosen service/category', 400);
+                    return;
+                case 'PRODUCT_UNAVAILABLE':
+                    (0, response_1.sendError)(res, 'PRODUCT_UNAVAILABLE', 'The selected product is no longer available.', 409);
+                    return;
+                default:
+                    (0, response_1.sendError)(res, 'CREATE_REQUEST_FAILED', err.message, 500);
             }
-            if (err.message === 'COMPLAINT_TYPE_NOT_ALLOWED_AS_SUB_SERVICE') {
-                (0, response_1.sendError)(res, 'INVALID_SUB_SERVICE', 'Complaint types cannot be booked as regular sub-services. Please use the complaint registration workflow.', 400);
-                return;
-            }
-            if (err.message === 'CATEGORY_NOT_FOUND') {
-                (0, response_1.sendError)(res, 'CATEGORY_NOT_FOUND', 'The specified sub-service was not found', 404);
-                return;
-            }
-            if (err.message === 'CATEGORY_SERVICE_MISMATCH') {
-                (0, response_1.sendError)(res, 'SERVICE_MISMATCH', 'Selected sub-service does not belong to the selected service', 400);
-                return;
-            }
-            if (err.message === 'INVALID_CATEGORY_ID') {
-                (0, response_1.sendError)(res, 'INVALID_ID', 'Invalid sub-service ID format', 400);
-                return;
-            }
-            (0, response_1.sendError)(res, 'CREATE_REQUEST_FAILED', err.message, 500);
         }
     }
     static async getMyRequests(req, res) {
@@ -65,8 +72,13 @@ class RequestController {
                 (0, response_1.sendError)(res, 'UNAUTHORIZED', 'Authentication required', 401);
                 return;
             }
-            const requests = await request_service_1.RequestService.getCustomerRequests(req.user.id);
-            (0, response_1.sendSuccess)(res, requests);
+            const pagination = (0, query_1.parsePagination)(req.query, 20, 100);
+            const rawStatus = typeof req.query.status === 'string' ? req.query.status.toUpperCase() : undefined;
+            const status = rawStatus && Object.values(status_1.RequestStatus).includes(rawStatus)
+                ? rawStatus
+                : undefined;
+            const { items, total } = await request_service_1.RequestService.getCustomerRequests(req.user.id, pagination, status);
+            (0, response_1.sendSuccess)(res, items, undefined, 200, (0, query_1.buildPaginationMeta)(total, pagination.page, pagination.limit));
         }
         catch (err) {
             (0, response_1.sendError)(res, 'FETCH_FAILED', err.message, 500);
@@ -87,9 +99,14 @@ class RequestController {
     }
     static async getAll(req, res) {
         try {
-            const status = req.query.status;
-            const requests = await request_service_1.RequestService.getAllRequests(status);
-            (0, response_1.sendSuccess)(res, requests);
+            const pagination = (0, query_1.parsePagination)(req.query, 20, 100);
+            const rawStatus = typeof req.query.status === 'string' ? req.query.status.toUpperCase() : undefined;
+            const status = rawStatus && Object.values(status_1.RequestStatus).includes(rawStatus)
+                ? rawStatus
+                : undefined;
+            const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+            const { items, total } = await request_service_1.RequestService.getAllRequests(pagination, status, search);
+            (0, response_1.sendSuccess)(res, items, undefined, 200, (0, query_1.buildPaginationMeta)(total, pagination.page, pagination.limit));
         }
         catch (err) {
             (0, response_1.sendError)(res, 'FETCH_FAILED', err.message, 500);
@@ -101,6 +118,32 @@ class RequestController {
             (0, response_1.sendSuccess)(res, summary);
         }
         catch (err) {
+            (0, response_1.sendError)(res, 'FETCH_FAILED', err.message, 500);
+        }
+    }
+    static async getById(req, res) {
+        try {
+            if (!req.user) {
+                (0, response_1.sendError)(res, 'UNAUTHORIZED', 'Authentication required', 401);
+                return;
+            }
+            const id = req.params.id;
+            const request = await request_service_1.RequestService.getRequestById(id, req.user.id, req.user.role);
+            (0, response_1.sendSuccess)(res, request);
+        }
+        catch (err) {
+            if (err.message === 'INVALID_REQUEST_ID') {
+                (0, response_1.sendError)(res, 'INVALID_ID', 'Invalid request ID format', 400);
+                return;
+            }
+            if (err.message === 'REQUEST_NOT_FOUND') {
+                (0, response_1.sendError)(res, 'REQUEST_NOT_FOUND', 'Service request not found', 404);
+                return;
+            }
+            if (err.message === 'FORBIDDEN_REQUEST_ACCESS') {
+                (0, response_1.sendError)(res, 'FORBIDDEN', 'You are not authorized to view this service request', 403);
+                return;
+            }
             (0, response_1.sendError)(res, 'FETCH_FAILED', err.message, 500);
         }
     }
@@ -116,6 +159,14 @@ class RequestController {
             (0, response_1.sendSuccess)(res, updated, 'Engineer assigned successfully');
         }
         catch (err) {
+            if (err.message === 'INVALID_REQUEST_ID' || err.message === 'INVALID_ENGINEER_ID') {
+                (0, response_1.sendError)(res, 'INVALID_ID', 'Invalid identifier format', 400);
+                return;
+            }
+            if (err.message === 'REQUEST_NOT_FOUND') {
+                (0, response_1.sendError)(res, 'REQUEST_NOT_FOUND', 'Service request not found', 404);
+                return;
+            }
             if (err.message === 'ENGINEER_NOT_FOUND_OR_INACTIVE') {
                 (0, response_1.sendError)(res, 'INVALID_ENGINEER', 'Engineer not found or is inactive', 404);
                 return;
@@ -138,6 +189,14 @@ class RequestController {
             (0, response_1.sendSuccess)(res, updated, 'Task marked as resolved');
         }
         catch (err) {
+            if (err.message === 'INVALID_REQUEST_ID') {
+                (0, response_1.sendError)(res, 'INVALID_ID', 'Invalid request ID format', 400);
+                return;
+            }
+            if (err.message === 'REQUEST_NOT_FOUND') {
+                (0, response_1.sendError)(res, 'REQUEST_NOT_FOUND', 'Service request not found', 404);
+                return;
+            }
             if (err.message === 'UNAUTHORIZED_ENGINEER') {
                 (0, response_1.sendError)(res, 'FORBIDDEN', 'You are not assigned to resolve this task', 403);
                 return;

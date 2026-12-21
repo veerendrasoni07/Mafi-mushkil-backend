@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.ComplaintController = exports.CreateComplaintSchema = void 0;
+exports.ComplaintController = exports.UpdateComplaintSchema = exports.CreateComplaintSchema = void 0;
 const zod_1 = require("zod");
 const mongoose_1 = require("mongoose");
 const complaint_model_1 = require("./complaint.model");
@@ -9,7 +9,9 @@ const catalog_models_1 = require("../catalog/catalog.models");
 const user_model_1 = require("../users/user.model");
 const notification_model_1 = require("../notifications/notification.model");
 const roles_1 = require("../../shared/constants/roles");
+const status_1 = require("../../shared/constants/status");
 const response_1 = require("../../shared/utils/response");
+const query_1 = require("../../shared/utils/query");
 exports.CreateComplaintSchema = zod_1.z.object({
     requestId: zod_1.z.string().optional(),
     serviceId: zod_1.z.string().optional(),
@@ -17,6 +19,14 @@ exports.CreateComplaintSchema = zod_1.z.object({
     serviceTitle: zod_1.z.string().optional(),
     issueCategory: zod_1.z.string().optional(),
     description: zod_1.z.string().min(3, 'Complaint description must be at least 3 characters').max(2000),
+});
+exports.UpdateComplaintSchema = zod_1.z
+    .object({
+    status: zod_1.z.nativeEnum(status_1.ComplaintStatus).optional(),
+    ownerResponse: zod_1.z.string().min(1).max(2000).optional(),
+})
+    .refine((data) => data.status !== undefined || data.ownerResponse !== undefined, {
+    message: 'At least status or ownerResponse must be provided',
 });
 class ComplaintController {
     static async create(req, res) {
@@ -82,20 +92,26 @@ class ComplaintController {
             }
             // 3. Resolve request if requestId provided
             if (requestId) {
+                if (!mongoose_1.Types.ObjectId.isValid(requestId)) {
+                    (0, response_1.sendError)(res, 'INVALID_REQUEST_ID', 'Invalid request ID format', 400);
+                    return;
+                }
                 const request = await request_model_1.ServiceRequestModel.findById(requestId);
-                if (request) {
-                    if (request.customerId.toString() !== req.user.id) {
-                        (0, response_1.sendError)(res, 'FORBIDDEN', 'You can only raise complaints for your own orders', 403);
-                        return;
-                    }
-                    requestObjId = request._id;
-                    requestNumber = request.requestNumber;
-                    if (!serviceSnapshot || serviceSnapshot === 'General Issue') {
-                        serviceSnapshot = request.snapshotTitle;
-                    }
-                    if (!serviceObjId) {
-                        serviceObjId = request.serviceId;
-                    }
+                if (!request) {
+                    (0, response_1.sendError)(res, 'REQUEST_NOT_FOUND', 'The specified order was not found', 404);
+                    return;
+                }
+                if (request.customerId.toString() !== req.user.id) {
+                    (0, response_1.sendError)(res, 'FORBIDDEN', 'You can only raise complaints for your own orders', 403);
+                    return;
+                }
+                requestObjId = request._id;
+                requestNumber = request.requestNumber;
+                if (!serviceSnapshot || serviceSnapshot === 'General Issue') {
+                    serviceSnapshot = request.snapshotTitle;
+                }
+                if (!serviceObjId) {
+                    serviceObjId = request.serviceId;
                 }
             }
             const complaint = await complaint_model_1.ComplaintModel.create({
@@ -140,24 +156,82 @@ class ComplaintController {
                 (0, response_1.sendError)(res, 'UNAUTHORIZED', 'Authentication required', 401);
                 return;
             }
-            const complaints = await complaint_model_1.ComplaintModel.find({ customerId: new mongoose_1.Types.ObjectId(req.user.id) })
-                .sort({ createdAt: -1 })
-                .lean();
-            (0, response_1.sendSuccess)(res, complaints);
+            const { page, limit, skip } = (0, query_1.parsePagination)(req.query, 20, 100);
+            const filter = { customerId: new mongoose_1.Types.ObjectId(req.user.id) };
+            const [complaints, total] = await Promise.all([
+                complaint_model_1.ComplaintModel.find(filter)
+                    .sort({ createdAt: -1 })
+                    .skip(skip)
+                    .limit(limit)
+                    .lean(),
+                complaint_model_1.ComplaintModel.countDocuments(filter),
+            ]);
+            (0, response_1.sendSuccess)(res, complaints, undefined, 200, (0, query_1.buildPaginationMeta)(total, page, limit));
         }
         catch (err) {
             (0, response_1.sendError)(res, 'FETCH_FAILED', err.message, 500);
         }
     }
-    static async getAllComplaints(_req, res) {
+    static async getAllComplaints(req, res) {
         try {
-            const complaints = await complaint_model_1.ComplaintModel.find()
-                .sort({ createdAt: -1 })
-                .lean();
-            (0, response_1.sendSuccess)(res, complaints);
+            const { page, limit, skip } = (0, query_1.parsePagination)(req.query, 20, 100);
+            const rawStatus = typeof req.query.status === 'string' ? req.query.status.toUpperCase() : undefined;
+            const filter = {};
+            if (rawStatus && Object.values(status_1.ComplaintStatus).includes(rawStatus)) {
+                filter.status = rawStatus;
+            }
+            const [complaints, total] = await Promise.all([
+                complaint_model_1.ComplaintModel.find(filter)
+                    .sort({ createdAt: -1 })
+                    .skip(skip)
+                    .limit(limit)
+                    .lean(),
+                complaint_model_1.ComplaintModel.countDocuments(filter),
+            ]);
+            (0, response_1.sendSuccess)(res, complaints, undefined, 200, (0, query_1.buildPaginationMeta)(total, page, limit));
         }
         catch (err) {
             (0, response_1.sendError)(res, 'FETCH_FAILED', err.message, 500);
+        }
+    }
+    static async updateComplaint(req, res) {
+        try {
+            const id = req.params.id;
+            if (!mongoose_1.Types.ObjectId.isValid(id)) {
+                (0, response_1.sendError)(res, 'INVALID_ID', 'Invalid complaint ID format', 400);
+                return;
+            }
+            const complaint = await complaint_model_1.ComplaintModel.findById(id);
+            if (!complaint) {
+                (0, response_1.sendError)(res, 'NOT_FOUND', 'Complaint not found', 404);
+                return;
+            }
+            const { status, ownerResponse } = req.body;
+            if (status !== undefined)
+                complaint.status = status;
+            if (ownerResponse !== undefined)
+                complaint.ownerResponse = ownerResponse.trim();
+            await complaint.save();
+            // Notify customer of complaint review/resolution
+            try {
+                await notification_model_1.NotificationModel.create({
+                    recipientUserId: complaint.customerId,
+                    title: `Complaint Update (${complaint.requestNumberSnapshot})`,
+                    body: ownerResponse
+                        ? ownerResponse.trim()
+                        : `Your complaint status has been updated to ${complaint.status}.`,
+                    type: notification_model_1.NotificationType.COMPLAINT,
+                    entityId: complaint._id,
+                    entityType: 'Complaint',
+                });
+            }
+            catch (err) {
+                console.warn('[ComplaintController] Failed to notify customer on complaint update:', err);
+            }
+            (0, response_1.sendSuccess)(res, complaint, 'Complaint updated successfully');
+        }
+        catch (err) {
+            (0, response_1.sendError)(res, 'UPDATE_FAILED', err.message, 500);
         }
     }
 }

@@ -23,6 +23,6 @@ const PromotionSchema = new Schema<IPromotion>(
   { timestamps: true }
 );
 
-PromotionSchema.index({ isActive: 1, createdAt: -1 });
+PromotionSchema.index({ isActive: 1, validUntil: 1, createdAt: -1 });
 
 export const PromotionModel = mongoose.model<IPromotion>('Promotion', PromotionSchema);

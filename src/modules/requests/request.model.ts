@@ -12,7 +12,7 @@ export interface IServiceRequest extends Document {
   requestNumber: string;
   customerId: Types.ObjectId;
   customerNameSnapshot: string;
-  customerPhoneSnapshot: string;
+  customerPhoneSnapshot?: string;
   serviceId: Types.ObjectId;
   categoryId?: Types.ObjectId;
   productId?: Types.ObjectId;
@@ -46,7 +46,7 @@ const ServiceRequestSchema = new Schema<IServiceRequest>(
     requestNumber: { type: String, required: true, unique: true, index: true },
     customerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     customerNameSnapshot: { type: String, required: true },
-    customerPhoneSnapshot: { type: String, required: true },
+    customerPhoneSnapshot: { type: String, required: false, default: '' },
     serviceId: { type: Schema.Types.ObjectId, ref: 'Service', required: true },
     categoryId: { type: Schema.Types.ObjectId, ref: 'Category' },
     productId: { type: Schema.Types.ObjectId, ref: 'Product' },
@@ -65,7 +65,7 @@ const ServiceRequestSchema = new Schema<IServiceRequest>(
     assignedEngineerNameSnapshot: { type: String },
     assignedAt: { type: Date },
     resolvedAt: { type: Date },
-    idempotencyKey: { type: String, sparse: true, index: true },
+    idempotencyKey: { type: String },
     statusHistory: [StatusHistorySchema],
   },
   { timestamps: true }
@@ -74,5 +74,9 @@ const ServiceRequestSchema = new Schema<IServiceRequest>(
 ServiceRequestSchema.index({ customerId: 1, createdAt: -1 });
 ServiceRequestSchema.index({ status: 1, createdAt: -1 });
 ServiceRequestSchema.index({ assignedEngineerId: 1, status: 1, createdAt: -1 });
+ServiceRequestSchema.index(
+  { customerId: 1, idempotencyKey: 1 },
+  { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } }
+);
 
 export const ServiceRequestModel = mongoose.model<IServiceRequest>('ServiceRequest', ServiceRequestSchema);

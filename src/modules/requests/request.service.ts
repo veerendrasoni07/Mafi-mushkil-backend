@@ -4,8 +4,9 @@ import { ServiceModel, CategoryModel, ProductModel, ComplaintTypeModel } from '.
 import { UserModel } from '../users/user.model';
 import { NotificationModel, NotificationType } from '../notifications/notification.model';
 import { RequestStatus } from '../../shared/constants/status';
-import { UserRole } from '../../shared/constants/roles';
+import { UserRole, isAdminRole } from '../../shared/constants/roles';
 import { generateNextRequestNumber } from '../../shared/utils/request-number';
+import { escapeRegex, PaginationParams } from '../../shared/utils/query';
 
 export interface CreateRequestInput {
   customerId: string;
@@ -20,10 +21,17 @@ export interface CreateRequestInput {
 export class RequestService {
   static async createRequest(input: CreateRequestInput): Promise<IServiceRequest> {
     if (input.idempotencyKey) {
-      const existing = await ServiceRequestModel.findOne({ idempotencyKey: input.idempotencyKey });
+      const existing = await ServiceRequestModel.findOne({
+        customerId: new Types.ObjectId(input.customerId),
+        idempotencyKey: input.idempotencyKey,
+      });
       if (existing) {
         return existing;
       }
+    }
+
+    if (!Types.ObjectId.isValid(input.serviceId)) {
+      throw new Error('INVALID_SERVICE_ID');
     }
 
     const customer = await UserModel.findById(input.customerId);
@@ -32,7 +40,7 @@ export class RequestService {
     }
 
     const service = await ServiceModel.findById(input.serviceId);
-    if (!service) {
+    if (!service || !service.isActive) {
       throw new Error('SERVICE_NOT_FOUND');
     }
 
@@ -51,7 +59,7 @@ export class RequestService {
       }
 
       const category = await CategoryModel.findById(input.categoryId);
-      if (!category) {
+      if (!category || !category.isActive) {
         throw new Error('CATEGORY_NOT_FOUND');
       }
 
@@ -63,38 +71,62 @@ export class RequestService {
     }
 
     if (input.productId) {
-      const product = await ProductModel.findById(input.productId);
-      if (product) {
-        snapshotTitle = `${service.title} - ${product.title}`;
-        snapshotPriceMinorUnits = product.priceMinorUnits;
+      if (!Types.ObjectId.isValid(input.productId)) {
+        throw new Error('INVALID_PRODUCT_ID');
       }
+      const product = await ProductModel.findById(input.productId);
+      if (!product || !product.isActive) {
+        throw new Error('PRODUCT_UNAVAILABLE');
+      }
+      if (product.serviceId.toString() !== service._id.toString()) {
+        throw new Error('PRODUCT_SERVICE_MISMATCH');
+      }
+      if (input.categoryId && product.categoryId.toString() !== input.categoryId) {
+        throw new Error('PRODUCT_CATEGORY_MISMATCH');
+      }
+      snapshotTitle = `${service.title} - ${product.title}`;
+      snapshotPriceMinorUnits = product.priceMinorUnits;
     }
 
     const requestNumber = await generateNextRequestNumber();
 
-    const request = await ServiceRequestModel.create({
-      requestNumber,
-      customerId: customer._id,
-      customerNameSnapshot: customer.name,
-      customerPhoneSnapshot: customer.phone,
-      serviceId: service._id,
-      categoryId: input.categoryId ? new Types.ObjectId(input.categoryId) : undefined,
-      productId: input.productId ? new Types.ObjectId(input.productId) : undefined,
-      snapshotTitle,
-      snapshotPriceMinorUnits,
-      problemDescription: input.problemDescription,
-      address: input.address,
-      status: RequestStatus.OPEN,
-      idempotencyKey: input.idempotencyKey,
-      statusHistory: [
-        {
-          status: RequestStatus.OPEN,
-          changedBy: customer._id,
-          changedAt: new Date(),
-          note: 'Request created by customer',
-        },
-      ],
-    });
+    let request: IServiceRequest;
+    try {
+      request = await ServiceRequestModel.create({
+        requestNumber,
+        customerId: customer._id,
+        customerNameSnapshot: customer.name,
+        customerPhoneSnapshot: customer.phone || '',
+        serviceId: service._id,
+        categoryId: input.categoryId ? new Types.ObjectId(input.categoryId) : undefined,
+        productId: input.productId ? new Types.ObjectId(input.productId) : undefined,
+        snapshotTitle,
+        snapshotPriceMinorUnits,
+        problemDescription: input.problemDescription,
+        address: input.address,
+        status: RequestStatus.OPEN,
+        idempotencyKey: input.idempotencyKey,
+        statusHistory: [
+          {
+            status: RequestStatus.OPEN,
+            changedBy: customer._id,
+            changedAt: new Date(),
+            note: 'Request created by customer',
+          },
+        ],
+      });
+    } catch (err: any) {
+      if (err?.code === 11000 && input.idempotencyKey) {
+        const existing = await ServiceRequestModel.findOne({
+          customerId: customer._id,
+          idempotencyKey: input.idempotencyKey,
+        });
+        if (existing) {
+          return existing;
+        }
+      }
+      throw err;
+    }
 
     // Notify all admins/owners
     try {
@@ -119,10 +151,59 @@ export class RequestService {
     return request;
   }
 
-  static async getCustomerRequests(customerId: string): Promise<any[]> {
-    return ServiceRequestModel.find({ customerId: new Types.ObjectId(customerId) })
-      .sort({ createdAt: -1 })
-      .lean();
+  static async getRequestById(
+    requestId: string,
+    userId: string,
+    role: UserRole
+  ): Promise<any> {
+    if (!Types.ObjectId.isValid(requestId)) {
+      throw new Error('INVALID_REQUEST_ID');
+    }
+
+    const request = await ServiceRequestModel.findById(requestId).lean();
+    if (!request) {
+      throw new Error('REQUEST_NOT_FOUND');
+    }
+
+    if (isAdminRole(role)) {
+      return request;
+    }
+
+    if (role === UserRole.CUSTOMER && request.customerId.toString() === userId) {
+      return request;
+    }
+
+    if (
+      role === UserRole.ENGINEER &&
+      request.assignedEngineerId &&
+      request.assignedEngineerId.toString() === userId
+    ) {
+      return request;
+    }
+
+    throw new Error('FORBIDDEN_REQUEST_ACCESS');
+  }
+
+  static async getCustomerRequests(
+    customerId: string,
+    pagination: PaginationParams,
+    status?: RequestStatus
+  ): Promise<{ items: any[]; total: number }> {
+    const filter: Record<string, any> = { customerId: new Types.ObjectId(customerId) };
+    if (status) {
+      filter.status = status;
+    }
+
+    const [items, total] = await Promise.all([
+      ServiceRequestModel.find(filter)
+        .sort({ createdAt: -1 })
+        .skip(pagination.skip)
+        .limit(pagination.limit)
+        .lean(),
+      ServiceRequestModel.countDocuments(filter),
+    ]);
+
+    return { items, total };
   }
 
   static async getCustomerDashboardSummary(customerId: string) {
@@ -145,9 +226,35 @@ export class RequestService {
     };
   }
 
-  static async getAllRequests(status?: RequestStatus): Promise<any[]> {
-    const filter = status ? { status } : {};
-    return ServiceRequestModel.find(filter).sort({ createdAt: -1 }).lean();
+  static async getAllRequests(
+    pagination: PaginationParams,
+    status?: RequestStatus,
+    search?: string
+  ): Promise<{ items: any[]; total: number }> {
+    const filter: Record<string, any> = {};
+    if (status) {
+      filter.status = status;
+    }
+    if (search && search.trim()) {
+      const safeRegex = new RegExp(escapeRegex(search.trim()), 'i');
+      filter.$or = [
+        { requestNumber: safeRegex },
+        { customerNameSnapshot: safeRegex },
+        { snapshotTitle: safeRegex },
+        { address: safeRegex },
+      ];
+    }
+
+    const [items, total] = await Promise.all([
+      ServiceRequestModel.find(filter)
+        .sort({ createdAt: -1 })
+        .skip(pagination.skip)
+        .limit(pagination.limit)
+        .lean(),
+      ServiceRequestModel.countDocuments(filter),
+    ]);
+
+    return { items, total };
   }
 
   static async getOwnerSummary() {
@@ -164,65 +271,92 @@ export class RequestService {
     };
   }
 
-  static async assignEngineer(requestId: string, engineerId: string, ownerId: string): Promise<IServiceRequest> {
+  static async assignEngineer(
+    requestId: string,
+    engineerId: string,
+    ownerId: string
+  ): Promise<IServiceRequest> {
+    if (!Types.ObjectId.isValid(requestId)) {
+      throw new Error('INVALID_REQUEST_ID');
+    }
+    if (!Types.ObjectId.isValid(engineerId)) {
+      throw new Error('INVALID_ENGINEER_ID');
+    }
+
     const engineer = await UserModel.findOne({ _id: engineerId, role: UserRole.ENGINEER, isActive: true });
     if (!engineer) {
       throw new Error('ENGINEER_NOT_FOUND_OR_INACTIVE');
     }
 
-    const request = await ServiceRequestModel.findById(requestId);
-    if (!request) {
+    const existing = await ServiceRequestModel.findById(requestId);
+    if (!existing) {
       throw new Error('REQUEST_NOT_FOUND');
     }
 
-    if (request.status === RequestStatus.RESOLVED) {
+    if (existing.status === RequestStatus.RESOLVED) {
       throw new Error('CANNOT_ASSIGN_RESOLVED_REQUEST');
     }
 
-    const previousEngineerName = request.assignedEngineerNameSnapshot;
-    request.assignedEngineerId = engineer._id;
-    request.assignedEngineerNameSnapshot = engineer.name;
-    request.assignedAt = new Date();
-    request.status = RequestStatus.ASSIGNED;
-    request.statusHistory.push({
-      status: RequestStatus.ASSIGNED,
-      changedBy: new Types.ObjectId(ownerId),
-      changedAt: new Date(),
-      note: previousEngineerName
-        ? `Reassigned from ${previousEngineerName} to ${engineer.name}`
-        : `Assigned to ${engineer.name}`,
-    });
+    const previousEngineerName = existing.assignedEngineerNameSnapshot;
+    const now = new Date();
+    const updated = await ServiceRequestModel.findOneAndUpdate(
+      { _id: existing._id, status: { $ne: RequestStatus.RESOLVED } },
+      {
+        $set: {
+          assignedEngineerId: engineer._id,
+          assignedEngineerNameSnapshot: engineer.name,
+          assignedAt: now,
+          status: RequestStatus.ASSIGNED,
+        },
+        $push: {
+          statusHistory: {
+            status: RequestStatus.ASSIGNED,
+            changedBy: new Types.ObjectId(ownerId),
+            changedAt: now,
+            note: previousEngineerName
+              ? `Reassigned from ${previousEngineerName} to ${engineer.name}`
+              : `Assigned to ${engineer.name}`,
+          },
+        },
+      },
+      { new: true }
+    );
 
-    await request.save();
+    if (!updated) {
+      throw new Error('CANNOT_ASSIGN_RESOLVED_REQUEST');
+    }
 
-    // Notify Customer
+    // Notify Customer & Assigned Engineer
     try {
       await NotificationModel.create({
-        recipientUserId: request.customerId,
+        recipientUserId: updated.customerId,
         title: 'Engineer Assigned',
-        body: `${engineer.name} is assigned to your ${request.snapshotTitle} request.`,
+        body: `${engineer.name} is assigned to your ${updated.snapshotTitle} request.`,
         type: NotificationType.ASSIGNMENT,
-        entityId: request._id,
+        entityId: updated._id,
         entityType: 'ServiceRequest',
       });
 
-      // Notify Assigned Engineer
       await NotificationModel.create({
         recipientUserId: engineer._id,
         title: 'New Task Assigned',
-        body: `You have been assigned to request ${request.requestNumber}: ${request.snapshotTitle}.`,
+        body: `You have been assigned to request ${updated.requestNumber}: ${updated.snapshotTitle}.`,
         type: NotificationType.ASSIGNMENT,
-        entityId: request._id,
+        entityId: updated._id,
         entityType: 'ServiceRequest',
       });
     } catch (err) {
       console.warn('[RequestService] Notification delivery on assignment failed:', err);
     }
 
-    return request;
+    return updated;
   }
 
   static async resolveRequest(requestId: string, engineerId: string): Promise<IServiceRequest> {
+    if (!Types.ObjectId.isValid(requestId)) {
+      throw new Error('INVALID_REQUEST_ID');
+    }
+
     const request = await ServiceRequestModel.findById(requestId);
     if (!request) {
       throw new Error('REQUEST_NOT_FOUND');
@@ -240,31 +374,52 @@ export class RequestService {
       throw new Error('INVALID_STATUS_TRANSITION');
     }
 
-    request.status = RequestStatus.RESOLVED;
-    request.resolvedAt = new Date();
-    request.statusHistory.push({
-      status: RequestStatus.RESOLVED,
-      changedBy: new Types.ObjectId(engineerId),
-      changedAt: new Date(),
-      note: 'Marked resolved by assigned engineer',
-    });
+    const now = new Date();
+    const updated = await ServiceRequestModel.findOneAndUpdate(
+      {
+        _id: request._id,
+        assignedEngineerId: new Types.ObjectId(engineerId),
+        status: RequestStatus.ASSIGNED,
+      },
+      {
+        $set: {
+          status: RequestStatus.RESOLVED,
+          resolvedAt: now,
+        },
+        $push: {
+          statusHistory: {
+            status: RequestStatus.RESOLVED,
+            changedBy: new Types.ObjectId(engineerId),
+            changedAt: now,
+            note: 'Marked resolved by assigned engineer',
+          },
+        },
+      },
+      { new: true }
+    );
 
-    await request.save();
+    if (!updated) {
+      const latest = await ServiceRequestModel.findById(requestId);
+      if (latest && latest.status === RequestStatus.RESOLVED) {
+        return latest;
+      }
+      throw new Error('INVALID_STATUS_TRANSITION');
+    }
 
     // Notify Customer
     try {
       await NotificationModel.create({
-        recipientUserId: request.customerId,
+        recipientUserId: updated.customerId,
         title: 'Request Resolved',
-        body: `Your ${request.snapshotTitle} request ${request.requestNumber} is resolved. Please rate us!`,
+        body: `Your ${updated.snapshotTitle} request ${updated.requestNumber} is resolved. Please rate us!`,
         type: NotificationType.RESOLUTION,
-        entityId: request._id,
+        entityId: updated._id,
         entityType: 'ServiceRequest',
       });
     } catch (err) {
       console.warn('[RequestService] Notification delivery on resolution failed:', err);
     }
 
-    return request;
+    return updated;
   }
 }

@@ -14,6 +14,7 @@ const roles_1 = require("../../shared/constants/roles");
 const status_1 = require("../../shared/constants/status");
 const response_1 = require("../../shared/utils/response");
 const email_service_1 = require("../../shared/services/email.service");
+const query_1 = require("../../shared/utils/query");
 exports.CreateEngineerSchema = zod_1.z.object({
     name: zod_1.z.string().min(2, 'Name must be at least 2 characters').max(100),
     email: zod_1.z.string().email('Valid email address is required').max(150),
@@ -29,19 +30,26 @@ class EngineerController {
     static async getEngineers(req, res) {
         try {
             const search = req.query.search?.trim();
+            const { page, limit, skip } = (0, query_1.parsePagination)(req.query, 50, 100);
             const query = {
                 role: roles_1.UserRole.ENGINEER,
             };
             if (search) {
+                const safeRegex = new RegExp((0, query_1.escapeRegex)(search), 'i');
                 query.$or = [
-                    { name: { $regex: search, $options: 'i' } },
-                    { email: { $regex: search, $options: 'i' } },
-                    { phone: { $regex: search, $options: 'i' } },
+                    { name: safeRegex },
+                    { email: safeRegex },
+                    { phone: safeRegex },
                 ];
             }
-            const engineers = await user_model_1.UserModel.find(query)
-                .sort({ createdAt: -1 })
-                .lean();
+            const [engineers, total] = await Promise.all([
+                user_model_1.UserModel.find(query)
+                    .sort({ createdAt: -1 })
+                    .skip(skip)
+                    .limit(limit)
+                    .lean(),
+                user_model_1.UserModel.countDocuments(query),
+            ]);
             const engineerIds = engineers.map((e) => e._id);
             // Aggregate active tasks count
             const activeCounts = await request_model_1.ServiceRequestModel.aggregate([
@@ -85,7 +93,7 @@ class EngineerController {
                     lastLoginAt: e.lastLoginAt || null,
                 };
             });
-            (0, response_1.sendSuccess)(res, formatted);
+            (0, response_1.sendSuccess)(res, formatted, undefined, 200, (0, query_1.buildPaginationMeta)(total, page, limit));
         }
         catch (err) {
             (0, response_1.sendError)(res, 'FETCH_FAILED', err.message, 500);
@@ -249,12 +257,23 @@ class EngineerController {
                 (0, response_1.sendError)(res, 'UNAUTHORIZED', 'Authentication required', 401);
                 return;
             }
-            const tasks = await request_model_1.ServiceRequestModel.find({
+            const { page, limit, skip } = (0, query_1.parsePagination)(req.query, 20, 100);
+            const status = typeof req.query.status === 'string' ? req.query.status.toUpperCase() : undefined;
+            const filter = {
                 assignedEngineerId: new mongoose_1.Types.ObjectId(req.user.id),
-            })
-                .sort({ createdAt: -1 })
-                .lean();
-            (0, response_1.sendSuccess)(res, tasks);
+            };
+            if (status && Object.values(status_1.RequestStatus).includes(status)) {
+                filter.status = status;
+            }
+            const [tasks, total] = await Promise.all([
+                request_model_1.ServiceRequestModel.find(filter)
+                    .sort({ createdAt: -1 })
+                    .skip(skip)
+                    .limit(limit)
+                    .lean(),
+                request_model_1.ServiceRequestModel.countDocuments(filter),
+            ]);
+            (0, response_1.sendSuccess)(res, tasks, undefined, 200, (0, query_1.buildPaginationMeta)(total, page, limit));
         }
         catch (err) {
             (0, response_1.sendError)(res, 'FETCH_FAILED', err.message, 500);

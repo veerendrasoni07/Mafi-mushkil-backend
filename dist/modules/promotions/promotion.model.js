@@ -43,5 +43,5 @@ const PromotionSchema = new mongoose_1.Schema({
     isActive: { type: Boolean, default: true },
     validUntil: { type: Date },
 }, { timestamps: true });
-PromotionSchema.index({ isActive: 1, createdAt: -1 });
+PromotionSchema.index({ isActive: 1, validUntil: 1, createdAt: -1 });
 exports.PromotionModel = mongoose_1.default.model('Promotion', PromotionSchema);

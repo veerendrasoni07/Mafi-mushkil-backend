@@ -212,6 +212,43 @@ export class AuthService {
     return { user, tokens };
   }
 
+  static async refreshSession(refreshToken: string): Promise<AuthSuccessResult> {
+    const decoded = jwt.verify(refreshToken, config.jwt.refreshSecret) as JwtPayload;
+    const user = await UserModel.findById(decoded.id);
+    if (!user) {
+      throw new Error('USER_NOT_FOUND');
+    }
+    if (!user.isActive) {
+      throw new Error('ACCOUNT_DEACTIVATED');
+    }
+
+    const tokens = this.generateTokens(user);
+    return {
+      user: user.toSafeUser(),
+      tokens,
+      mustChangePassword: user.mustChangePassword,
+    };
+  }
+
+  static async updateProfile(
+    userId: string,
+    updates: { name?: string; phone?: string }
+  ): Promise<Record<string, any>> {
+    const user = await UserModel.findById(userId);
+    if (!user) {
+      throw new Error('USER_NOT_FOUND');
+    }
+    if (updates.name !== undefined) {
+      user.name = updates.name.trim();
+      user.avatarInitial = user.name.charAt(0).toUpperCase();
+    }
+    if (updates.phone !== undefined) {
+      user.phone = updates.phone.trim();
+    }
+    await user.save();
+    return user.toSafeUser();
+  }
+
   static async getCurrentUser(userId: string): Promise<Record<string, any> | null> {
     const user = await UserModel.findById(userId);
     return user ? user.toSafeUser() : null;
