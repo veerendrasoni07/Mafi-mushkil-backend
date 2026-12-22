@@ -150,6 +150,57 @@ class ComplaintController {
             (0, response_1.sendError)(res, 'CREATE_COMPLAINT_FAILED', err.message, 500);
         }
     }
+    static async enrichComplaints(rawComplaints) {
+        if (rawComplaints.length === 0)
+            return [];
+        const customerIds = new Set();
+        const requestIds = new Set();
+        for (const c of rawComplaints) {
+            if (c.customerId)
+                customerIds.add(c.customerId.toString());
+            if (c.requestId)
+                requestIds.add(c.requestId.toString());
+        }
+        const [customers, requests] = await Promise.all([
+            customerIds.size > 0
+                ? user_model_1.UserModel.find({ _id: { $in: Array.from(customerIds) } })
+                    .select('name email phone')
+                    .lean()
+                : Promise.resolve([]),
+            requestIds.size > 0
+                ? request_model_1.ServiceRequestModel.find({ _id: { $in: Array.from(requestIds) } })
+                    .select('requestNumber snapshotTitle status address problemDescription assignedEngineerNameSnapshot createdAt')
+                    .lean()
+                : Promise.resolve([]),
+        ]);
+        const customerMap = new Map();
+        for (const u of customers) {
+            customerMap.set(u._id.toString(), {
+                id: u._id.toString(),
+                name: u.name,
+                email: u.email || null,
+                phone: u.phone || null,
+            });
+        }
+        const requestMap = new Map();
+        for (const r of requests) {
+            requestMap.set(r._id.toString(), {
+                id: r._id.toString(),
+                requestNumber: r.requestNumber,
+                snapshotTitle: r.snapshotTitle,
+                status: r.status,
+                address: r.address,
+                problemDescription: r.problemDescription,
+                assignedEngineerName: r.assignedEngineerNameSnapshot || null,
+                createdAt: r.createdAt,
+            });
+        }
+        return rawComplaints.map((c) => ({
+            ...c,
+            customer: c.customerId ? customerMap.get(c.customerId.toString()) || null : null,
+            linkedRequest: c.requestId ? requestMap.get(c.requestId.toString()) || null : null,
+        }));
+    }
     static async getMyComplaints(req, res) {
         try {
             if (!req.user) {
@@ -166,7 +217,8 @@ class ComplaintController {
                     .lean(),
                 complaint_model_1.ComplaintModel.countDocuments(filter),
             ]);
-            (0, response_1.sendSuccess)(res, complaints, undefined, 200, (0, query_1.buildPaginationMeta)(total, page, limit));
+            const enriched = await ComplaintController.enrichComplaints(complaints);
+            (0, response_1.sendSuccess)(res, enriched, undefined, 200, (0, query_1.buildPaginationMeta)(total, page, limit));
         }
         catch (err) {
             (0, response_1.sendError)(res, 'FETCH_FAILED', err.message, 500);
@@ -188,7 +240,35 @@ class ComplaintController {
                     .lean(),
                 complaint_model_1.ComplaintModel.countDocuments(filter),
             ]);
-            (0, response_1.sendSuccess)(res, complaints, undefined, 200, (0, query_1.buildPaginationMeta)(total, page, limit));
+            const enriched = await ComplaintController.enrichComplaints(complaints);
+            (0, response_1.sendSuccess)(res, enriched, undefined, 200, (0, query_1.buildPaginationMeta)(total, page, limit));
+        }
+        catch (err) {
+            (0, response_1.sendError)(res, 'FETCH_FAILED', err.message, 500);
+        }
+    }
+    static async getComplaintById(req, res) {
+        try {
+            if (!req.user) {
+                (0, response_1.sendError)(res, 'UNAUTHORIZED', 'Authentication required', 401);
+                return;
+            }
+            const id = req.params.id;
+            if (!mongoose_1.Types.ObjectId.isValid(id)) {
+                (0, response_1.sendError)(res, 'INVALID_ID', 'Invalid complaint ID format', 400);
+                return;
+            }
+            const complaint = await complaint_model_1.ComplaintModel.findById(id).lean();
+            if (!complaint) {
+                (0, response_1.sendError)(res, 'NOT_FOUND', 'Complaint not found', 404);
+                return;
+            }
+            if (!(0, roles_1.isAdminRole)(req.user.role) && complaint.customerId.toString() !== req.user.id) {
+                (0, response_1.sendError)(res, 'FORBIDDEN', 'You are not authorized to view this complaint', 403);
+                return;
+            }
+            const [enriched] = await ComplaintController.enrichComplaints([complaint]);
+            (0, response_1.sendSuccess)(res, enriched);
         }
         catch (err) {
             (0, response_1.sendError)(res, 'FETCH_FAILED', err.message, 500);

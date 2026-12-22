@@ -383,4 +383,71 @@ const query_1 = require("../shared/utils/query");
         strict_1.default.equal(res.status, 403);
         strict_1.default.equal(res.data.error.code, 'WRONG_APP_ROLE');
     });
+    (0, node_test_1.test)('11. GET /complaints/:id enforces ownership and enriches customer & linkedRequest details', async () => {
+        const custId = new mongoose_1.Types.ObjectId();
+        const otherId = new mongoose_1.Types.ObjectId();
+        const complaintId = new mongoose_1.Types.ObjectId();
+        const reqId = new mongoose_1.Types.ObjectId();
+        const custToken = makeToken({ id: custId.toString(), role: roles_1.UserRole.CUSTOMER, name: 'Priya' });
+        stubMethod(user_model_1.UserModel, 'findById', () => ({
+            select: async () => ({
+                _id: custId,
+                name: 'Priya',
+                role: roles_1.UserRole.CUSTOMER,
+                isActive: true,
+                mustChangePassword: false,
+            }),
+        }));
+        stubMethod(complaint_model_1.ComplaintModel, 'findById', () => ({
+            lean: async () => ({
+                _id: complaintId,
+                customerId: otherId,
+                requestNumberSnapshot: '#101',
+                serviceTitleSnapshot: 'CCTV',
+                description: 'Camera offline',
+                status: status_1.ComplaintStatus.OPEN,
+            }),
+        }));
+        const forbiddenRes = await api(`/complaints/${complaintId.toString()}`, {
+            headers: { Authorization: `Bearer ${custToken}` },
+        });
+        strict_1.default.equal(forbiddenRes.status, 403);
+        stubMethod(complaint_model_1.ComplaintModel, 'findById', () => ({
+            lean: async () => ({
+                _id: complaintId,
+                customerId: custId,
+                requestId: reqId,
+                requestNumberSnapshot: '#101',
+                serviceTitleSnapshot: 'CCTV',
+                description: 'Camera offline',
+                status: status_1.ComplaintStatus.OPEN,
+            }),
+        }));
+        stubMethod(user_model_1.UserModel, 'find', () => ({
+            select: () => ({
+                lean: async () => [{ _id: custId, name: 'Priya', email: 'priya@test.local', phone: '+91999' }],
+            }),
+        }));
+        stubMethod(request_model_1.ServiceRequestModel, 'find', () => ({
+            select: () => ({
+                lean: async () => [
+                    {
+                        _id: reqId,
+                        requestNumber: '#101',
+                        snapshotTitle: 'CCTV - Dome',
+                        status: status_1.RequestStatus.ASSIGNED,
+                        address: 'Andheri West',
+                        problemDescription: 'Install 4 cams',
+                        assignedEngineerNameSnapshot: 'Vikram',
+                    },
+                ],
+            }),
+        }));
+        const okRes = await api(`/complaints/${complaintId.toString()}`, {
+            headers: { Authorization: `Bearer ${custToken}` },
+        });
+        strict_1.default.equal(okRes.status, 200);
+        strict_1.default.equal(okRes.data.data.customer.name, 'Priya');
+        strict_1.default.equal(okRes.data.data.linkedRequest.requestNumber, '#101');
+    });
 });

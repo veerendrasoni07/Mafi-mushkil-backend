@@ -36,6 +36,14 @@ router.get(
   ComplaintController.getAllComplaints
 );
 
+// Single complaint detail (Customer own or Admin/Owner)
+router.get(
+  '/:id',
+  authenticate,
+  authorizeRoles(UserRole.CUSTOMER, UserRole.ADMIN, UserRole.OWNER),
+  ComplaintController.getComplaintById
+);
+
 // Admin / Owner reviews or responds to a complaint
 router.patch(
   '/:id',

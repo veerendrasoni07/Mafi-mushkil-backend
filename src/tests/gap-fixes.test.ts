@@ -389,4 +389,77 @@ describe('Backend Gap Fixes & Security Verification (Isolated)', () => {
     assert.equal(res.status, 403);
     assert.equal(res.data.error.code, 'WRONG_APP_ROLE');
   });
+
+  test('11. GET /complaints/:id enforces ownership and enriches customer & linkedRequest details', async () => {
+    const custId = new Types.ObjectId();
+    const otherId = new Types.ObjectId();
+    const complaintId = new Types.ObjectId();
+    const reqId = new Types.ObjectId();
+    const custToken = makeToken({ id: custId.toString(), role: UserRole.CUSTOMER, name: 'Priya' });
+
+    stubMethod(UserModel, 'findById', () => ({
+      select: async () => ({
+        _id: custId,
+        name: 'Priya',
+        role: UserRole.CUSTOMER,
+        isActive: true,
+        mustChangePassword: false,
+      }),
+    }));
+
+    stubMethod(ComplaintModel, 'findById', () => ({
+      lean: async () => ({
+        _id: complaintId,
+        customerId: otherId,
+        requestNumberSnapshot: '#101',
+        serviceTitleSnapshot: 'CCTV',
+        description: 'Camera offline',
+        status: ComplaintStatus.OPEN,
+      }),
+    }));
+
+    const forbiddenRes = await api(`/complaints/${complaintId.toString()}`, {
+      headers: { Authorization: `Bearer ${custToken}` },
+    });
+    assert.equal(forbiddenRes.status, 403);
+
+    stubMethod(ComplaintModel, 'findById', () => ({
+      lean: async () => ({
+        _id: complaintId,
+        customerId: custId,
+        requestId: reqId,
+        requestNumberSnapshot: '#101',
+        serviceTitleSnapshot: 'CCTV',
+        description: 'Camera offline',
+        status: ComplaintStatus.OPEN,
+      }),
+    }));
+    stubMethod(UserModel, 'find', () => ({
+      select: () => ({
+        lean: async () => [{ _id: custId, name: 'Priya', email: 'priya@test.local', phone: '+91999' }],
+      }),
+    }));
+    stubMethod(ServiceRequestModel, 'find', () => ({
+      select: () => ({
+        lean: async () => [
+          {
+            _id: reqId,
+            requestNumber: '#101',
+            snapshotTitle: 'CCTV - Dome',
+            status: RequestStatus.ASSIGNED,
+            address: 'Andheri West',
+            problemDescription: 'Install 4 cams',
+            assignedEngineerNameSnapshot: 'Vikram',
+          },
+        ],
+      }),
+    }));
+
+    const okRes = await api(`/complaints/${complaintId.toString()}`, {
+      headers: { Authorization: `Bearer ${custToken}` },
+    });
+    assert.equal(okRes.status, 200);
+    assert.equal(okRes.data.data.customer.name, 'Priya');
+    assert.equal(okRes.data.data.linkedRequest.requestNumber, '#101');
+  });
 });
