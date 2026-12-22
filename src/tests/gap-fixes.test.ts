@@ -360,4 +360,33 @@ describe('Backend Gap Fixes & Security Verification (Isolated)', () => {
     assert.ok(Array.isArray(capturedFilter.$or));
     assert.ok(capturedFilter.$or.some((cond: any) => cond.validUntil && cond.validUntil.$gt instanceof Date));
   });
+
+  test('10. Login with portalRole rejects cross-role login with 403 WRONG_APP_ROLE', async () => {
+    const bcrypt = await import('bcryptjs');
+    const hash = await bcrypt.hash('Password123!', 10);
+    stubMethod(UserModel, 'findOne', () => ({
+      select: async () => ({
+        _id: new Types.ObjectId(),
+        name: 'Priya',
+        email: 'priya@test.local',
+        role: UserRole.CUSTOMER,
+        isActive: true,
+        passwordHash: hash,
+        async comparePassword(c: string) {
+          return bcrypt.compare(c, hash);
+        },
+      }),
+    }));
+
+    const res = await api('/auth/login', {
+      method: 'POST',
+      body: {
+        email: 'priya@test.local',
+        password: 'Password123!',
+        portalRole: 'OWNER',
+      },
+    });
+    assert.equal(res.status, 403);
+    assert.equal(res.data.error.code, 'WRONG_APP_ROLE');
+  });
 });

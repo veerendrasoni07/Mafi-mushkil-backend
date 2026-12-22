@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { config } from '../../config/env';
-import { UserRole } from '../../shared/constants/roles';
+import { UserRole, isAdminRole } from '../../shared/constants/roles';
 import { UserModel, IUser } from '../users/user.model';
 import { JwtPayload } from '../../middleware/auth.middleware';
 import { EmailService, EmailResult } from '../../shared/services/email.service';
@@ -81,7 +81,11 @@ export class AuthService {
    * Common Centralized Login for all roles (Customer, Engineer, Admin).
    * The database role is the single source of truth.
    */
-  static async login(data: { email: string; password: string }): Promise<AuthSuccessResult> {
+  static async login(data: {
+    email: string;
+    password: string;
+    portalRole?: UserRole;
+  }): Promise<AuthSuccessResult> {
     const normalizedEmail = data.email.trim().toLowerCase();
 
     const user = await UserModel.findOne({ email: normalizedEmail }).select('+passwordHash');
@@ -97,6 +101,19 @@ export class AuthService {
 
     if (!user.isActive) {
       throw new Error('ACCOUNT_DEACTIVATED');
+    }
+
+    if (data.portalRole) {
+      const roleMatches =
+        isAdminRole(data.portalRole) ? isAdminRole(user.role) : user.role === data.portalRole;
+      if (!roleMatches) {
+        const displayRole = isAdminRole(user.role)
+          ? 'Owner / Admin'
+          : user.role === UserRole.ENGINEER
+            ? 'Engineer'
+            : 'Customer';
+        throw new Error(`WRONG_APP_ROLE:${displayRole}`);
+      }
     }
 
     user.lastLoginAt = new Date();

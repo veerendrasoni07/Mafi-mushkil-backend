@@ -17,6 +17,7 @@ export const RegisterCustomerSchema = z.object({
 export const LoginSchema = z.object({
   email: z.string().email('Valid email address is required'),
   password: z.string().min(1, 'Password is required'),
+  portalRole: z.nativeEnum(UserRole).optional(),
 });
 
 export const ChangePasswordSchema = z.object({
@@ -85,8 +86,8 @@ export class AuthController {
    */
   static async login(req: Request, res: Response): Promise<void> {
     try {
-      const { email, password } = req.body;
-      const result = await AuthService.login({ email, password });
+      const { email, password, portalRole } = req.body;
+      const result = await AuthService.login({ email, password, portalRole });
       sendSuccess(res, result, 'Login successful');
     } catch (err: any) {
       if (err.message === 'INVALID_CREDENTIALS') {
@@ -98,6 +99,16 @@ export class AuthController {
           res,
           'ACCOUNT_DEACTIVATED',
           'Your account has been deactivated. Please contact support or your administrator.',
+          403
+        );
+        return;
+      }
+      if (err.message && err.message.startsWith('WRONG_APP_ROLE:')) {
+        const actualRole = err.message.split(':')[1] || 'another';
+        sendError(
+          res,
+          'WRONG_APP_ROLE',
+          `This account is registered as ${actualRole}. Please sign in using the ${actualRole} app.`,
           403
         );
         return;

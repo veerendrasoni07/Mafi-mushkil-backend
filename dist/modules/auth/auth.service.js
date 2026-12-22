@@ -76,6 +76,17 @@ class AuthService {
         if (!user.isActive) {
             throw new Error('ACCOUNT_DEACTIVATED');
         }
+        if (data.portalRole) {
+            const roleMatches = (0, roles_1.isAdminRole)(data.portalRole) ? (0, roles_1.isAdminRole)(user.role) : user.role === data.portalRole;
+            if (!roleMatches) {
+                const displayRole = (0, roles_1.isAdminRole)(user.role)
+                    ? 'Owner / Admin'
+                    : user.role === roles_1.UserRole.ENGINEER
+                        ? 'Engineer'
+                        : 'Customer';
+                throw new Error(`WRONG_APP_ROLE:${displayRole}`);
+            }
+        }
         user.lastLoginAt = new Date();
         await user.save();
         const tokens = this.generateTokens(user);

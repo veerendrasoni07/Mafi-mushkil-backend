@@ -17,6 +17,7 @@ exports.RegisterCustomerSchema = zod_1.z.object({
 exports.LoginSchema = zod_1.z.object({
     email: zod_1.z.string().email('Valid email address is required'),
     password: zod_1.z.string().min(1, 'Password is required'),
+    portalRole: zod_1.z.nativeEnum(roles_1.UserRole).optional(),
 });
 exports.ChangePasswordSchema = zod_1.z.object({
     currentPassword: zod_1.z.string().min(1, 'Current password is required'),
@@ -76,8 +77,8 @@ class AuthController {
      */
     static async login(req, res) {
         try {
-            const { email, password } = req.body;
-            const result = await auth_service_1.AuthService.login({ email, password });
+            const { email, password, portalRole } = req.body;
+            const result = await auth_service_1.AuthService.login({ email, password, portalRole });
             (0, response_1.sendSuccess)(res, result, 'Login successful');
         }
         catch (err) {
@@ -87,6 +88,11 @@ class AuthController {
             }
             if (err.message === 'ACCOUNT_DEACTIVATED') {
                 (0, response_1.sendError)(res, 'ACCOUNT_DEACTIVATED', 'Your account has been deactivated. Please contact support or your administrator.', 403);
+                return;
+            }
+            if (err.message && err.message.startsWith('WRONG_APP_ROLE:')) {
+                const actualRole = err.message.split(':')[1] || 'another';
+                (0, response_1.sendError)(res, 'WRONG_APP_ROLE', `This account is registered as ${actualRole}. Please sign in using the ${actualRole} app.`, 403);
                 return;
             }
             (0, response_1.sendError)(res, 'LOGIN_FAILED', err.message || 'Login failed', 400);
